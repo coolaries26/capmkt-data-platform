@@ -476,7 +476,7 @@ written, the PR is merged, and `main` is pulled.
 | D3 | 11 Nov | Done | d2d6778| PostgreSQL and DDL|
 | D4 | 12 Nov | Done | 279e871| Download and inspect|
 | D5 | 13 Nov | Done | 21da754| Parser and loader|
-| D6 to D20 | | In Progress | l01|install docker on wsl |
+| D6 to D20 | | Done | 86fa7c1|install docker on wsl |
 
 | Phase | Window | Status | Tag | Notes |
 | ----- | ------ | ------ | --- | ----- |
