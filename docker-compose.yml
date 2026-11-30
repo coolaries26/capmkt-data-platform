@@ -49,5 +49,17 @@ services:
       timeout: 3s
       retries: 5
     restart: unless-stopped
+  openvino:
+    image: capmkt-openvino:dev
+    profiles: ["gpu"]
+    devices:
+      - /dev/dxg:/dev/dxg
+    volumes:
+      - /usr/lib/wsl:/usr/lib/wsl:ro
+      - ov-cache:/cache
+    environment:
+      OV_CACHE_DIR: /cache
+
 volumes:
   pgdata: {}
+  ov-cache: {}
