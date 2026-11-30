@@ -17,3 +17,14 @@ build:
 
 health:
 	docker compose run --rm app healthcheck
+kind-up:
+	kind create cluster --name capmkt --config kind-config.yaml
+kind-down:
+	kind delete cluster --name capmkt
+
+ov-build:
+	docker build -f docker/openvino/Dockerfile -t capmkt-openvino:dev .
+
+ov-run:
+	docker run --rm --device /dev/dxg -v /usr/lib/wsl:/usr/lib/wsl -v ov-cache:/cache -e OV_CACHE_DIR=/cache capmkt-openvino:dev
+
