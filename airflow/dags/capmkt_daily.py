@@ -21,7 +21,7 @@ with DAG(
     # exit code 99 = "not a trading day" → BashOperator marks the task skipped, downstream skipped
     is_trading_day = BashOperator(
         task_id="is_trading_day",
-        bash_command=ENV + f"{PY} -m capmkt.cli is-trading-day --date {DS}",
+        bash_command=ENV + f"{PY} -m capmkt_data_platform.cli is_trading_day --date {DS}",
     )
     ingest = BashOperator(
         task_id="ingest_bhavcopy",
