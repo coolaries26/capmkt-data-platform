@@ -1,0 +1,52 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: streamlit
+  namespace: capmkt
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: streamlit}
+  template:
+    metadata:
+      labels: {app: streamlit}
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+      containers:
+        - name: streamlit
+          image: capmkt:0.1.0
+          imagePullPolicy: IfNotPresent
+          command: ["streamlit"]
+          args: ["run", "dashboards/streamlit_app.py", "--server.port=8501", "--server.address=0.0.0.0", "--server.headless=true"]
+          ports:
+            - {name: http, containerPort: 8501}
+          envFrom:
+            - configMapRef: {name: capmkt-config}
+            - secretRef: {name: capmkt-db}
+          readinessProbe:
+            httpGet: {path: /_stcore/health, port: http}
+            initialDelaySeconds: 5
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: {path: /_stcore/health, port: http}
+            initialDelaySeconds: 20
+            periodSeconds: 10
+          resources:
+            requests: {cpu: 100m, memory: 256Mi}
+            limits: {memory: 512Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: streamlit
+  namespace: capmkt
+spec:
+  selector: {app: streamlit}
+  ports:
+    - {name: http, port: 80, targetPort: http}
