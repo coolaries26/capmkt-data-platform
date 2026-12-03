@@ -1,0 +1,33 @@
+{{- if .Values.ingest.enabled }}
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ .Release.Name }}-ingest
+  namespace: {{ .Release.Namespace }}
+spec:
+  schedule: {{ .Values.ingest.schedule | quote }}
+  timeZone: {{ .Values.ingest.timeZone | quote }}
+  concurrencyPolicy: Forbid
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      activeDeadlineSeconds: 900
+      template:
+        spec:
+          restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+          containers:
+            - name: ingest
+              image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+              imagePullPolicy: {{ .Values.image.pullPolicy }}
+              args: {{ toJson .Values.ingest.args }}
+              envFrom:
+                - configMapRef:
+                    name: {{ .Release.Name }}-config
+                - secretRef:
+                    name: {{ .Values.existingSecret }}
+              resources:
+                {{- toYaml .Values.ingest.resources | nindent 16 }}
+{{- end }}

@@ -1,0 +1,27 @@
+image:
+  repository: capmkt
+  tag: "0.1.0"
+  pullPolicy: IfNotPresent
+
+existingSecret: capmkt-db     # created out of band, never in values or git
+
+config:
+  PGHOST: postgres
+  PGPORT: "5432"
+
+postgres:
+  enabled: true
+  storage: 2Gi
+
+ingest:
+  enabled: true
+  schedule: "30 19 * * 1-5"
+  timeZone: Asia/Kolkata
+  args: ["load-sample"]
+  resources:
+    requests: {cpu: 100m, memory: 128Mi}
+    limits: {memory: 256Mi}
+
+streamlit:
+  enabled: true
+  replicas: 1
