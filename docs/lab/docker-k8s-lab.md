@@ -9,6 +9,7 @@ because breaking things on purpose is what turns "I followed a tutorial" into "I
 
 | Days | Part | Theme |
 | ---- | ---- | ----- |
+| L0 | Setup | WSL and Windows layout, Python 3.11 with modules, Airflow environment (do once, reference) |
 | L1 to L5 | A: Docker | Fundamentals, compose, Dockerfile, pipeline in compose, dashboard, scan, CI, registry |
 | L6 to L10 | B: Kubernetes | Cluster basics, Postgres StatefulSet, Job and CronJob, dbt and Streamlit with a debugging drill, Helm |
 
@@ -34,9 +35,11 @@ One thing I can now explain:
 Tomorrow:
 ```
 
-**Assumptions:** Windows 10/11 with WSL2 Ubuntu 24.04, systemd enabled (`/etc/wsl.conf`
-has `[boot] systemd=true`), repo cloned under `~/projects` (never under `/mnt/c`), 16 GB RAM
-(set `memory=6GB` in `.wslconfig`; kind plus Docker is hungrier than the earlier plan).
+**Assumptions:** Windows 10/11 with WSL2 Ubuntu 24.04 (user `alsriva`), systemd enabled
+(`/etc/wsl.conf` has `[boot] systemd=true`), 16 GB RAM (set `memory=6GB` in `.wslconfig`; kind plus
+Docker is hungrier than the earlier plan). Docker, kind, kubectl, helm, make and Airflow run in WSL;
+the repo working copy used by Docker lives at `/home/alsriva/projects/capmkt_data_platform`
+(never under `/mnt/c`). Section L0 explains the layout and how Windows fits in.
 
 **Do not get blocked by Phase 2 code.** The real ingest and dbt models are Phase 2 work.
 This lab uses two stand-in commands (`healthcheck` and `load-sample`, defined on Day 4) and a
@@ -46,6 +49,340 @@ container and Kubernetes parts do not change.
 **Module name:** your repo shows `src/capmkt_data_platform`, so commands use
 `capmkt_data_platform`. If your package folder is named differently, adjust the Dockerfile
 entrypoint and imports.
+
+---
+
+## L0: Environment and directory layout (do once, about 90 minutes)
+
+You already started L1 and L2, so use this section to **align** what you have, not to redo it.
+
+### 0.1 Where each thing lives
+
+| Component | Lives in | Why |
+| --------- | -------- | --- |
+| Docker Engine, compose, kind, kubectl, helm, make | WSL Ubuntu | Linux-native and fast on the Linux filesystem |
+| Docker build context, `.env`, `docker-compose.yml`, Makefile | WSL, inside the repo clone | A build context on `/mnt/c` is very slow and breaks file permissions |
+| Airflow | WSL, its own venv and its own `AIRFLOW_HOME` | Linux-supported, and its dependencies conflict with dbt's |
+| Project Python env (uv, Python 3.11, dbt, pytest) | WSL **and** Windows, each with its own `.venv` | A venv is tied to its OS and cannot be shared |
+| Editor and Windows tools (VS Code, DBeaver, Power BI, browser) | Windows | Reach WSL services on `localhost` |
+| Source of truth | GitHub | The bridge between the two copies |
+
+### 0.2 The three rules
+
+1. **Never run `docker build`, `docker compose`, `kind` or `make` from `/mnt/c/...`.** Run them from `/home/alsriva/projects/...`.
+2. **Never share a `.venv` between Windows and WSL.** Windows creates `.venv\Scripts\`, Linux creates `.venv/bin/`. Both are git-ignored.
+3. **Git is the only sync mechanism.** Do not copy files by hand between the two copies.
+
+### 0.3 Target layout in WSL
+
+```
+/home/alsriva/
+├── projects/
+│   └── capmkt_data_platform/          # git clone: the only place Docker, compose, kind and make run from
+│       ├── .gitignore  .gitattributes  .editorconfig  .dockerignore
+│       ├── .env                       # real values, git-ignored
+│       ├── .env.example               # placeholders, committed
+│       ├── .python-version            # 3.11
+│       ├── pyproject.toml  uv.lock
+│       ├── .venv/                     # Linux project env, git-ignored
+│       ├── Dockerfile  docker-compose.yml  Makefile
+│       ├── docker/initdb/             # DDL copied from db_design/, plus 00_airflow_meta.sql
+│       ├── config/datasets.yml
+│       ├── db_design/
+│       ├── src/capmkt_data_platform/
+│       ├── dbt/
+│       ├── dashboards/
+│       ├── airflow/dags/              # DAG source lives in the repo
+│       ├── k8s/  charts/  test/  scripts/  docs/
+│       └── data/  logs/               # git-ignored
+└── airflow/                           # Airflow runtime state lives OUTSIDE the repo
+    ├── .venv/                         # Airflow's own env, never shared with dbt
+    ├── env.sh                         # exports AIRFLOW_HOME and settings
+    └── airflow.cfg  logs/             # generated
+```
+
+Windows side: `capmkt_data_platform` (wherever you keep it, for example under `C:\Users\<you>\...`)
+holds the same repo, with its own git-ignored `.venv\`. You said the Windows folder is already named
+`capmkt_data_platform`; check it as shown in 0.4. I use that name in WSL as well, so both sides match.
+
+### 0.4 Get the code into WSL
+
+**Step 1: on Windows (PowerShell), check what the folder is and push everything:**
+
+```powershell
+cd <your windows capmkt_data_platform folder>
+git remote -v                 # expect github.com/coolaries26/capmkt-data-platform
+git status                    # commit and push anything you want in WSL
+dir                           # expect: config, db_design, dbt, src, test, pyproject.toml, uv.lock ...
+git push
+```
+
+If `git remote -v` prints nothing, this folder is not the repo root (it may be the package folder
+inside `src\`). Go up until `dir` shows `pyproject.toml`, `config` and `db_design` together.
+
+**Step 2: in WSL, clone and move the loose Docker files in.** Your compose file currently sits one level
+too high, in `/home/alsriva/projects/`:
+
+```bash
+cd /home/alsriva/projects
+docker compose down 2>/dev/null || true      # stop the old stack; the named volume (your data) is kept
+git clone https://github.com/coolaries26/capmkt-data-platform.git capmkt_data_platform
+ls                                           # see what is loose in projects/
+[ -f docker-compose.yml ] && mv docker-compose.yml capmkt_data_platform/
+[ -f Makefile ]           && mv Makefile           capmkt_data_platform/
+[ -f .env ]               && mv .env               capmkt_data_platform/
+[ -d docker ]             && mv docker             capmkt_data_platform/
+cd capmkt_data_platform && git status        # review: .env must NOT be listed as tracked
+docker compose config --quiet && echo OK
+```
+
+The folder name after `git clone ... ` (here `capmkt_data_platform`) is what makes the WSL copy match
+the Windows folder name. Compose uses `name: capmkt` from the file, so the project name stays the same either way.
+
+### 0.5 Two ways to work: choose one
+
+**Option A (recommended): one working copy, in WSL.** Edit the WSL files from Windows with
+VS Code's WSL extension (`code .` from inside WSL) or via `\\wsl.localhost\Ubuntu\home\alsriva\projects\capmkt_data_platform`.
+There is nothing to sync, and the Windows copy becomes a spare you can retire once everything is pushed.
+
+**Option B: two clones, synced by git.** Edit on Windows, `git push`; in WSL `git pull`, then build and run.
+The reverse direction works the same. This is fine, but forgetting to commit or pull is the most common failure,
+so make it a habit: `git status` before switching sides, and never edit the same file on both sides between pushes.
+
+### 0.6 Line endings and editor settings (prevents Windows/Linux breakage)
+
+Windows editors can write CRLF line endings. A shell script, Makefile or Dockerfile with CRLF fails in Linux with errors
+such as `bash\r: No such file or directory`. Add these to the repo root (commit from either side), then run
+`git add --renormalize .`:
+
+`.gitattributes`:
+
+```
+* text=auto eol=lf
+*.bat text eol=crlf
+*.ps1 text eol=crlf
+```
+
+`.editorconfig`:
+
+```
+root = true
+
+[*]
+end_of_line = lf
+insert_final_newline = true
+indent_style = space
+indent_size = 2
+
+[*.py]
+indent_size = 4
+
+[Makefile]
+indent_style = tab
+```
+
+On Windows run `git config --global core.autocrlf false` so Git does not fight `.gitattributes`.
+
+**`.env` is not protected by `.gitattributes`**, because it is untracked. If you ever edit it with a Windows editor
+(Notepad, or VS Code set to CRLF), every line ends in a hidden `\r`. Check and fix it in WSL:
+
+```bash
+cd /home/alsriva/projects/capmkt_data_platform
+grep -c $'\r' .env                 # anything other than 0 means Windows line endings
+sed -i 's/\r$//' .env              # remove them
+```
+
+In VS Code, set the status-bar line ending to `LF` for `.env`, and keep `files.eol` as `\n` in settings.
+
+### 0.7 Python 3.11 and the project modules in WSL
+
+Ubuntu 24.04 ships Python 3.12. We want 3.11 (it matches the Docker base image), and uv installs it
+without touching the system Python.
+
+```bash
+sudo apt update
+sudo apt install -y build-essential git curl make ca-certificates
+curl -LsSf https://astral.sh/uv/install.sh | sh
+exec $SHELL -l                         # reload the shell so uv is on PATH
+uv --version                           # note this; it goes into the Dockerfile (L3)
+uv python install 3.11
+
+cd /home/alsriva/projects/capmkt_data_platform
+uv python pin 3.11                     # writes .python-version
+uv sync                                # creates .venv from pyproject.toml and uv.lock
+```
+
+If `pyproject.toml` has no dependencies yet, add them (run once, then commit `pyproject.toml` and `uv.lock`):
+
+```bash
+uv add requests tenacity pandas "psycopg[binary]" typer pyyaml streamlit dbt-core dbt-postgres
+uv add --dev pytest ruff sqlfluff
+```
+
+| Module | Used for |
+| ------ | -------- |
+| `requests`, `tenacity` | NSE download client with retries |
+| `pandas` | parsing and light transformation |
+| `psycopg[binary]` | Postgres driver for the CLI and dashboard (binary wheels, no system libraries needed) |
+| `typer` | the `capmkt_data_platform.cli` commands |
+| `pyyaml` | reading `config/datasets.yml` |
+| `streamlit` | dashboard |
+| `dbt-core`, `dbt-postgres` | transformations |
+| `pytest`, `ruff`, `sqlfluff` (dev) | tests, lint, SQL lint |
+
+Verify:
+
+```bash
+uv run python --version                # Python 3.11.x
+uv run python -c "import psycopg, pandas, typer, yaml, streamlit; print('modules ok')"
+uv run dbt --version
+uv run ruff --version && uv run pytest --version
+```
+
+Airflow is deliberately **not** in this list. It has its own environment (next section).
+
+### 0.8 Airflow in WSL (separate environment)
+
+If Airflow is already installed and working, **keep it** and only check the three rules below.
+
+1. **Own virtualenv**, outside the repo: `/home/alsriva/airflow/.venv` (Airflow pins many libraries that clash with dbt).
+2. **`AIRFLOW_HOME` outside the repo:** `/home/alsriva/airflow`, so logs and config never get committed.
+3. **DAG folder points into the repo:** `/home/alsriva/projects/capmkt_data_platform/airflow/dags`.
+
+Fresh install, using the constraint file Airflow publishes for each release so dependency versions are known-good:
+
+```bash
+mkdir -p ~/airflow /home/alsriva/projects/capmkt_data_platform/airflow/dags
+uv venv ~/airflow/.venv --python 3.11
+source ~/airflow/.venv/bin/activate
+
+AIRFLOW_VERSION=<the version you want, e.g. the one `airflow version` already shows>
+PYTHON_VERSION="$(python -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}")')"
+uv pip install "apache-airflow[postgres]==${AIRFLOW_VERSION}" \
+  --constraint "https://raw.githubusercontent.com/apache/airflow/constraints-${AIRFLOW_VERSION}/constraints-${PYTHON_VERSION}.txt"
+airflow version
+```
+
+The `[postgres]` extra is required when the metadata database is Postgres: it installs both Postgres drivers
+(`psycopg2` and `asyncpg`) at versions tested together. Installing `apache-airflow` alone plus `psycopg2-binary`
+fails on `airflow db migrate` with `ModuleNotFoundError: No module named 'asyncpg'`.
+
+**Already installed without the extra?** Fix the existing venv in place (same variables as above, same constraint file):
+
+```bash
+source ~/airflow/.venv/bin/activate
+AIRFLOW_VERSION=$(airflow version)          # or set it by hand
+PYTHON_VERSION="$(python -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}")')"
+uv pip install "apache-airflow[postgres]==${AIRFLOW_VERSION}" \
+  --constraint "https://raw.githubusercontent.com/apache/airflow/constraints-${AIRFLOW_VERSION}/constraints-${PYTHON_VERSION}.txt"
+python -c "import asyncpg, psycopg2; print('drivers ok')"
+```
+
+`~/airflow/env.sh` (outside the repo, never committed; it reads passwords from your `.env`):
+
+```bash
+set -a; source <(sed 's/\r$//' /home/alsriva/projects/capmkt_data_platform/.env); set +a   # strips Windows \r characters
+export AIRFLOW_HOME=/home/alsriva/airflow
+export AIRFLOW__CORE__DAGS_FOLDER=/home/alsriva/projects/capmkt_data_platform/airflow/dags
+export AIRFLOW__CORE__LOAD_EXAMPLES=False
+unset AIRFLOW__CORE__SQL_ALCHEMY_CONN          # old setting name; it can silently override the one below
+# 127.0.0.1 (not localhost) avoids IPv6 resolution surprises; the port is the PUBLISHED host port
+# URL-encode the password so characters such as @ : / # % cannot break the connection URL
+PGPASSWORD_URL="$(python3 -c 'import os, urllib.parse as u; print(u.quote(os.environ["PGPASSWORD"], safe=""))')"
+export AIRFLOW__DATABASE__SQL_ALCHEMY_CONN="postgresql+psycopg2://${PGUSER}:${PGPASSWORD_URL}@127.0.0.1:${PG_HOST_PORT:-5432}/airflow_meta"
+```
+
+```bash
+source ~/airflow/.venv/bin/activate && source ~/airflow/env.sh
+airflow db migrate
+airflow standalone                    # UI on http://localhost:8080; the admin password is printed once
+```
+
+**If `airflow db migrate` reports `server closed the connection unexpectedly` or `connection refused`**, run these
+in order. A `psql` inside the container does not prove this path: it uses the container's Unix socket, not TCP from WSL.
+
+```bash
+# 1. What URL does Airflow really use, and where does it come from?
+env | grep -i -E 'AIRFLOW__|PG_HOST_PORT|PGPORT'
+airflow config get-value database sql_alchemy_conn        # shows the password: do not paste it anywhere public
+grep -n sql_alchemy_conn ~/airflow/airflow.cfg
+grep -n -i -E 'airflow|PGPORT' ~/.bashrc ~/.profile       # any old exports?
+
+# 2. What port does Docker actually publish?
+docker port capmkt-postgres                               # e.g. 5432/tcp -> 0.0.0.0:5433
+
+# 3. Does something else own that port?
+ss -ltnp | grep -E ':5432|:5433'                          # expect docker-proxy, nothing else
+
+# 4. Test the exact path Airflow uses: TCP from WSL with the password
+cd /home/alsriva/projects/capmkt_data_platform && set -a && source .env && set +a
+export PORT=${PG_HOST_PORT:-5432}
+uv run python -c "import os, psycopg; c = psycopg.connect(host='127.0.0.1', port=int(os.environ['PORT']), dbname='airflow_meta', user=os.environ['PGUSER'], password=os.environ['PGPASSWORD'], connect_timeout=5); print(c.execute('select 1').fetchone())"
+```
+
+| What you see | Cause and fix |
+| ------------ | ------------- |
+| `docker port` and the URL's port differ | They must match: set `PG_HOST_PORT` once in `.env`, then `docker compose up -d postgres` (recreates the port mapping), and `source ~/airflow/env.sh` again |
+| `ss` shows a process other than `docker-proxy` on that port | Another Postgres (native WSL service, an old container) owns it: stop it (`sudo systemctl disable --now postgresql`, `docker ps -a`) or pick another `PG_HOST_PORT` |
+| Step 4 works but Airflow still fails | A stale `sql_alchemy_conn` in `airflow.cfg`, `~/.bashrc` or an old `AIRFLOW__CORE__...` variable overrides your URL: remove it, open a new shell, source `env.sh` |
+| Step 4 also fails with the same message | The published port is not reaching this container: `docker compose down && docker compose up -d postgres`, confirm step 2 and 3 again, and check `docker compose logs postgres \| tail -20` |
+| `docker ps` shows `0.0.0.0:5433->5431/tcp` (container side is not 5432), or `.env` has `PGPORT=5433:5431` | The container-side port must be **5432**, where Postgres listens. Docker accepts the connection on 5433, forwards it to 5431 where nothing listens, and drops it: that is exactly `server closed the connection unexpectedly`. Fix `.env` to `PGPORT=5432` (a plain number, never `host:container`) and `PG_HOST_PORT=5433`; compose must say `"${PG_HOST_PORT:-5432}:5432"`; run `docker compose up -d postgres` and confirm `docker port capmkt-postgres` prints `5432/tcp -> 0.0.0.0:5433` |
+| `.env` has `PGPORT=5433` | Change it back to `PGPORT=5432` and put 5433 in `PG_HOST_PORT`; containers must use 5432 |
+| `invalid hostPort: 5433` from any `docker compose` command, or `password authentication failed` although the password looks right | Hidden Windows carriage returns (`\r`) in `.env`. `source .env` loads `5433\r` and `lab\r` into your shell, and shell variables override the `.env` file for compose, so the port and password are subtly wrong while `echo` looks normal. Check with `grep -c $'\r' .env`, fix with `sed -i 's/\r$//' .env`, then open a **new** shell (or `unset PG_HOST_PORT PGPORT PGUSER PGPASSWORD PGDATABASE`) and use the `env.sh` above, which strips `\r` |
+| `password authentication failed for user "capmkt"` | If the `.env` line endings are clean (previous row) and it still fails: the connection now reaches Postgres, so the port is fixed. The role's password is stored in the data volume when it is first created; changing `POSTGRES_PASSWORD` or `.env` later does **not** change it. Reset the role to match `.env` (command below), or wipe the volume with `make db-reset` if the data is disposable. Passwords containing `@ : / # %` also break URLs unless encoded (the `env.sh` above encodes them) |
+
+Reset the role password to the current `.env` value without typing it (run from the repo folder; `\set pw` reads the container's own `POSTGRES_PASSWORD`):
+
+```bash
+docker compose exec -T postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1' <<'SQL'
+\set u `echo "$POSTGRES_USER"`
+\set pw `echo "$POSTGRES_PASSWORD"`
+ALTER ROLE :"u" PASSWORD :'pw';
+SQL
+```
+
+It prints `ALTER ROLE`. This works without a password because the container's local socket is trusted, which is also why
+the earlier in-container `psql` worked while TCP from WSL failed.
+
+The metadata database `airflow_meta` is created by `docker/initdb/00_airflow_meta.sql` (L2), so it only exists on a
+**fresh** Postgres volume. If you set up Postgres before adding that file, create it once:
+`docker compose exec postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "CREATE DATABASE airflow_meta;"'`.
+
+Until Phase 5, DAG tasks can call the project environment from a `BashOperator`, for example
+`cd /home/alsriva/projects/capmkt_data_platform && uv run python -m capmkt_data_platform.cli healthcheck`.
+In Phase 5 these become containers.
+
+### 0.9 Windows side
+
+```powershell
+uv python install 3.11
+cd <your windows capmkt_data_platform folder>
+uv sync                                # creates the Windows .venv; git-ignored
+```
+
+- **Windows tools reach WSL services on `localhost`.** WSL2 forwards published ports, so DBeaver or a Windows dbt
+  can use `localhost:5432` for the Postgres container, and a browser can use `localhost:8501` (Streamlit) and `localhost:8080` (Airflow).
+- **Port conflict:** if a native Windows PostgreSQL service owns 5432, Docker's publish fails or you connect to the wrong
+  database. Stop the Windows service, or set `PG_HOST_PORT=5433` in `.env` (the container still listens on 5432 inside; keep `PGPORT=5432`) and use port 5433 from Windows tools and from WSL host tools such as Airflow.
+- Use the same `.env` values on both sides, but keep each side's `.env` file uncommitted.
+
+### 0.10 L0 verification checklist
+
+```bash
+pwd                                            # /home/alsriva/projects/capmkt_data_platform
+git remote -v && git status                    # tracked, clean, .env not listed
+docker compose config --quiet && echo "compose OK"
+uv run python --version                        # 3.11.x
+uv run dbt --version
+docker compose ps                              # postgres healthy
+(source ~/airflow/.venv/bin/activate && airflow version)
+```
+
+- [ ] Repo clone is at `/home/alsriva/projects/capmkt_data_platform`, with compose, Makefile and `docker/` inside it
+- [ ] `.gitattributes` and `.editorconfig` committed
+- [ ] Python 3.11 and project modules work in WSL; `uv.lock` committed
+- [ ] Airflow has its own venv, `AIRFLOW_HOME` outside the repo, and DAG folder inside the repo
+- [ ] You know which working copy you edit (Option A or B) and `git status` is clean on both sides
 
 ---
 
@@ -137,7 +474,7 @@ services:
       POSTGRES_PASSWORD: ${PGPASSWORD}
       POSTGRES_DB: ${PGDATABASE}
     ports:
-      - "5432:5432"
+      - "${PG_HOST_PORT:-5432}:5432"    # host side is configurable; the container side stays 5432
     volumes:
       - pgdata:/var/lib/postgresql/data
       - ./docker/initdb:/docker-entrypoint-initdb.d:ro
@@ -150,8 +487,27 @@ services:
     restart: unless-stopped
 
 volumes:
-  pgdata:
+  pgdata: {}
 ```
+
+**Two different ports, two different variables.** `PG_HOST_PORT` is the port published on your machine
+(for WSL host tools, Airflow, DBeaver); leave it unset to use 5432, or set `PG_HOST_PORT=5433` in `.env`
+if 5432 is taken. `PGPORT` is the port **inside** the Docker network and must stay `5432` in `.env`:
+containers reach `postgres:5432` directly and never use the published port. Mixing them up is the
+most common cause of "connection refused" between containers or from the host.
+
+**Indentation matters.** `name:`, `services:` and `volumes:` are three top-level keys and must start in
+column 0. `postgres:` is indented 2 spaces under `services:`, and `pgdata:` is indented 2 spaces under `volumes:`.
+If `volumes:` is indented, Compose reads it as a service and fails with
+`services.volumes.pgdata false schema`. Use spaces, never tabs. Always validate before running:
+
+```bash
+docker compose config --quiet && echo "compose file OK"     # prints nothing but OK when valid
+```
+
+Run it from the folder that contains `docker-compose.yml` (the repo root). If you see a path such as
+`~/projects/docker-compose.yml` in an error, you are in the parent folder or the file was saved one level
+too high: it must sit next to the `Makefile`, `Dockerfile` and `.env`.
 
 **3. `Makefile`** (recipes must be indented with a TAB):
 
@@ -178,8 +534,22 @@ health:
 
 ```bash
 make db-up && docker compose ps               # wait for "healthy"
-docker compose exec postgres psql -U "$PGUSER" -d "$PGDATABASE" -c '\dn'
+# Single quotes: the variables are expanded INSIDE the container, where POSTGRES_USER/DB are always set
+docker compose exec postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "\dn"'
+# Interactive session:
+docker compose exec -it postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
 ```
+
+If you see `role "postgres" does not exist`, `psql` was run without the right user. The container
+only has the role named by `POSTGRES_USER` (from your `.env`), so never rely on the default.
+Add a shortcut to the Makefile (TAB-indented) so you do not retype it:
+
+```make
+psql:
+	docker compose exec -it postgres sh -c 'psql -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"'
+```
+
+(`$$` is how a Makefile passes a literal `$` to the shell.)
 
 Test your three triggers by hand (future trade date rejected, UPDATE blocked, symbol upper-cased).
 
@@ -200,7 +570,6 @@ and explain the difference between `down` and `down -v`.
 
 ```python
 """Minimal CLI used by the container lab."""
-
 import os
 from datetime import date
 
@@ -242,11 +611,7 @@ def healthcheck() -> None:
 def load_sample() -> None:
     """Stand-in ingest job: idempotently loads 3 sample rows for a fixed past date."""
     sample_date = date(2026, 11, 13)
-    rows = [
-        ("AAA", 100, 110, 95, 105, 100),
-        ("BBB", 50, 52, 49, 51, 50),
-        ("CCC", 200, 210, 198, 205, 199),
-    ]
+    rows = [("AAA", 100, 110, 95, 105, 100), ("BBB", 50, 52, 49, 51, 50), ("CCC", 200, 210, 198, 205, 199)]
     with psycopg.connect(_dsn()) as conn, conn.cursor() as cur:
         cur.execute("delete from raw.bhavcopy_cm where trade_date = %s", (sample_date,))
         cur.execute(
@@ -360,7 +725,9 @@ and compare image sizes in your notes.
 
 **Goal:** run the pipeline as a container that talks to the database container.
 
-Add to `docker-compose.yml`:
+Add this under `services:` in `docker-compose.yml`, directly after the `postgres:` block and
+**above** the top-level `volumes:` block, indented 2 spaces like `postgres:`. Then run
+`docker compose config --quiet`.
 
 ```yaml
   app:
@@ -370,12 +737,14 @@ Add to `docker-compose.yml`:
     env_file: .env
     environment:
       PGHOST: postgres          # the service name, not localhost
+      PGPORT: "5432"            # container-side port; forced here so a host-side value in .env cannot leak in
     depends_on:
       postgres:
         condition: service_healthy
 ```
 
-(`environment` overrides the `PGHOST=localhost` in `.env`.)
+(`environment` overrides `PGHOST=localhost` and any `PGPORT` in `.env`. Containers always talk to
+`postgres:5432` on the Docker network; the published host port, such as 5433, is only for tools on your machine.)
 
 ```bash
 make db-up
@@ -429,23 +798,14 @@ def query(sql: str) -> pd.DataFrame:
 
 
 st.subheader("Ingestion log")
-st.dataframe(
-    query(
-        "select load_id, dataset, trade_date, status, rows_loaded, finished_at "
-        "from audit.ingestion_log order by load_id desc limit 20"
-    )
-)
+st.dataframe(query("select load_id, dataset, trade_date, status, rows_loaded, finished_at "
+                   "from audit.ingestion_log order by load_id desc limit 20"))
 st.subheader("Rows per trade date")
-st.bar_chart(
-    query(
-        "select trade_date, count(*) as rows from raw.bhavcopy_cm group by 1 order by 1"
-    ),
-    x="trade_date",
-    y="rows",
-)
+st.bar_chart(query("select trade_date, count(*) as rows from raw.bhavcopy_cm group by 1 order by 1"),
+             x="trade_date", y="rows")
 ```
 
-**2. Compose service:**
+**2. Compose service.** Same rule as L4: add it under `services:`, above the top-level `volumes:` block, and run `docker compose config --quiet`.
 
 ```yaml
   streamlit:
@@ -456,8 +816,9 @@ st.bar_chart(
     env_file: .env
     environment:
       PGHOST: postgres
+      PGPORT: "5432"            # container-side port, same as the app service
     entrypoint: ["streamlit", "run", "dashboards/streamlit_app.py",
-                 "--server.port=8501", "--server.address=0.0.0.0"]
+                 "--server.port=8501", "--server.address=0.0.0.0", "--server.headless=true"]
     ports:
       - "8501:8501"
     mem_limit: 512m
@@ -472,6 +833,26 @@ st.bar_chart(
 `docker compose up -d streamlit` then open `http://localhost:8501` from Windows.
 The slim image has no `curl`, which is why the healthcheck uses Python.
 
+**If `http://localhost:8501` does not load,** "Started" only means the container was created. Check, in order:
+
+```bash
+docker compose ps -a                                 # running, exited or restarting? health?
+docker compose logs --tail 50 streamlit              # the real reason is almost always here
+docker inspect capmkt-streamlit-1 --format '{{.State.Status}} exit={{.State.ExitCode}} oom={{.State.OOMKilled}}'
+docker port capmkt-streamlit-1                       # expect: 8501/tcp -> 0.0.0.0:8501
+curl -sS -o /dev/null -w "%{http_code}\n" http://127.0.0.1:8501/_stcore/health    # from WSL; expect 200
+```
+
+| What you see | Cause and fix |
+| ------------ | ------------- |
+| Status `exited` or `restarting`, logs say `File does not exist: dashboards/streamlit_app.py` | The service uses `image: capmkt:dev`, which was built **before** you added the dashboard file. Rebuild and recreate: `make build && docker compose up -d --force-recreate streamlit` |
+| Logs say `No module named streamlit` (or pandas) | Dependency missing from `pyproject.toml`/`uv.lock`: `uv add streamlit pandas`, commit, then rebuild as above |
+| Page loads but shows `connection to server at "172.18.0.2", port 5433 failed: Connection refused` | The container is using the **host** port (5433) as the database port. Containers must use `postgres:5432`. Add `PGPORT: "5432"` under `environment:` of the service, then `docker compose up -d --force-recreate streamlit`. Check with `docker compose exec streamlit env \| grep ^PGPORT` |
+| `oom=true` | Memory limit too low (left over from the "break it" drill?): set `mem_limit: 512m` |
+| No `ports:` line, or `docker port` prints nothing | The service lacks `ports: ["8501:8501"]`: add it and run `docker compose up -d streamlit` |
+| `curl` from WSL prints 200 but the Windows browser fails | WSL-to-Windows port forwarding: try `http://127.0.0.1:8501`, check `.wslconfig` has no `localhostForwarding=false`, check whether another Windows program uses 8501 (`netstat -ano \| findstr 8501` in PowerShell), then `wsl --shutdown` and restart |
+| `curl` from WSL fails but the container is running | Streamlit is not listening on all interfaces: confirm `--server.address=0.0.0.0` is in the `entrypoint` |
+
 **3. Scan the image** (run the scanner as a container, no install):
 
 ```bash
@@ -482,7 +863,10 @@ docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:lates
 Record what it finds. Fix what a base-image bump or dependency update fixes; for the rest, write
 down why it is not exploitable here or what you would do in a real team.
 
-**4. Tag and publish via CI**, `.github/workflows/ci.yml` (confirm the latest major version of each action on its GitHub page):
+**4. Tag and publish via CI.** Create the file `.github/workflows/ci.yml` in your repo (in WSL:
+`mkdir -p .github/workflows`, then create the file with VS Code), commit it, and push. GitHub runs the workflow on its own
+servers, so nothing here runs on your machine. Each `uses:` line names a ready-made action and its version
+(for example `@v4`); see "Checking action versions" right after the workflow.
 
 ```yaml
 name: ci
@@ -526,6 +910,59 @@ jobs:
 
 Pull requests build only; tags push `0.1.0` and a SHA tag to GHCR. Tag `v0.1.0` at the end of the day.
 
+**Checking action versions.** A line such as `uses: actions/checkout@v4` means "run the `checkout` action from the GitHub
+repository `actions/checkout`, at the release tagged `v4`". Action authors publish new major versions over time (v5, v6, and so on),
+and very old ones can stop working when GitHub retires the runtime they depend on. My versions were current when I wrote this, but
+I cannot see today's releases, so check each one once:
+
+| Line in the workflow | Open this page |
+| -------------------- | -------------- |
+| `actions/checkout@v4` | `https://github.com/actions/checkout` |
+| `docker/setup-buildx-action@v3` | `https://github.com/docker/setup-buildx-action` |
+| `docker/login-action@v3` | `https://github.com/docker/login-action` |
+| `docker/metadata-action@v5` | `https://github.com/docker/metadata-action` |
+| `docker/build-push-action@v6` | `https://github.com/docker/build-push-action` |
+
+On each page, look at the **Releases** link (right-hand side) or the usage example at the top of the README. If the newest
+major version is higher than the one in the file, change the number (for example `@v4` to `@v5`), unless the release notes mention a
+breaking change you have not read. Note the pattern `@v4` follows the major version, so you get fixes within v4 automatically.
+
+**Running and verifying it.**
+
+```bash
+git add .github/workflows/ci.yml && git commit -m "ci: build and publish image"
+git push -u origin feature/l05-docker-ci          # opens a PR: this run only builds, it does not push an image
+```
+
+1. On GitHub, open the **Actions** tab, select the run, and read each step. Red means a step failed; the log shows why.
+2. After the PR is merged, publish the image: `git tag -a v0.1.0 -m "Docker complete" && git push origin v0.1.0`. This second run pushes to GHCR.
+3. On your profile or the repo page, open **Packages** to see `ghcr.io/coolaries26/capmkt-data-platform`. It starts **private**; leave it private unless you
+   want others to pull it.
+4. If the push step fails with a permissions error, open the repo **Settings**, then **Actions**, then **General**, and under
+   **Workflow permissions** choose **Read and write permissions**. The `permissions: packages: write` block in the file also needs to be present.
+
+**If the build step fails with `uv sync --locked ... did not complete successfully: exit code: 1`.** That line only names the failing
+step. The real reason is a few lines **above** it in the log (expand the "Build" step on GitHub and scroll up to the lines that start
+with `#NN` and mention `uv`). CI builds from a fresh `git clone`, not from your working folder, so it fails when your local folder has
+something the pushed commit does not. Check:
+
+```bash
+git ls-files uv.lock pyproject.toml .python-version      # all three must be listed, i.e. committed
+git status --short                                       # uv.lock or pyproject.toml shown here = not committed yet
+uv lock --check && echo "lock is up to date"             # fails if pyproject.toml changed since the last uv lock
+rm -rf /tmp/ci-check && git clone --branch <your-branch> https://github.com/coolaries26/capmkt-data-platform.git /tmp/ci-check
+(cd /tmp/ci-check && docker build -t capmkt:ci-check .)  # reproduces the CI build exactly
+```
+
+| Message above the error | Cause and fix |
+| ----------------------- | ------------- |
+| `The lockfile at uv.lock needs to be updated, but --locked was provided` | You added or changed dependencies (`uv add streamlit pandas ...`) but did not commit the updated lock file: `uv lock`, then `git add uv.lock pyproject.toml`, commit, push |
+| `uv.lock: not found` or `failed to compute cache key` | `uv.lock` is not in the repository (not committed, or listed in `.gitignore`): remove it from `.gitignore`, `git add uv.lock`, commit, push |
+| `No interpreter found for Python >=3.12` (or similar) | `requires-python` in `pyproject.toml` is higher than the image's Python 3.11: set `requires-python = ">=3.11"`, run `uv lock`, commit both files |
+| `Failed to build <package>` or a compiler error | A dependency has no pre-built wheel for this platform and tries to compile: use the `psycopg[binary]` form, or add `build-essential libpq-dev` to the builder stage |
+| `Failed to download` or a timeout | Network blip on the runner: re-run the job |
+| `pull access denied` / `manifest unknown` for `ghcr.io/astral-sh/uv:0.X.Y` | The `0.X.Y` placeholder in the Dockerfile was never replaced with a real version (the output of `uv --version`) |
+
 **Break it:** set `mem_limit: 50m`, recreate the service, and watch it die.
 `docker inspect capmkt-streamlit-1 --format '{{.State.OOMKilled}}'` prints `true`. Restore 512m.
 
@@ -544,15 +981,19 @@ can someone else run your stack? If not, fix the README quick start before movin
 
 **Goal:** comfortable with the cluster, pods, Deployments and `kubectl`.
 
+> **GPU note:** a kind cluster runs its nodes as Docker containers inside WSL2, so it cannot schedule your Intel UHD 620.
+> GPU and OpenVINO work is kept out of the core lab and lives in **Appendix D** as a time-boxed optional experiment.
+
 **1. Install the tools (30 min).**
 
 ```bash
 # kubectl
 curl -LO "https://dl.k8s.io/release/$(curl -L -s https://dl.k8s.io/release/stable.txt)/bin/linux/amd64/kubectl"
 sudo install -o root -g root -m 0755 kubectl /usr/local/bin/kubectl
-# kind
+# kind (check `uname -m` first: x86_64 uses kind-linux-amd64, aarch64 uses kind-linux-arm64)
 curl -Lo ./kind https://github.com/kubernetes-sigs/kind/releases/latest/download/kind-linux-amd64
 sudo install -m 0755 kind /usr/local/bin/kind
+rm kind
 # helm (v3 or v4: everything in this lab works with both)
 curl -fsSL https://raw.githubusercontent.com/helm/helm/main/scripts/get-helm-3 | bash
 # convenience
@@ -771,6 +1212,16 @@ Write down what that means for how you treat Secrets in git and in a real cluste
 
 **Goal:** run the pipeline image as a batch workload, on a schedule, with sane limits.
 
+**0. Prerequisite check (from L6).** The tools and the cluster must exist before anything below works:
+
+```bash
+kind version && kubectl version --client && helm version --short
+kind get clusters                    # must list: capmkt
+kubectl get nodes                    # 3 nodes, all Ready
+```
+
+If `kind: command not found`, do L6 step 1 (install) and step 2 (create the cluster) first.
+
 **1. Get the image into kind.** kind nodes cannot see your local Docker images until you load them.
 Use a fixed tag, never `latest`:
 
@@ -911,7 +1362,7 @@ spec:
           image: capmkt:0.1.0
           imagePullPolicy: IfNotPresent
           command: ["streamlit"]
-          args: ["run", "dashboards/streamlit_app.py", "--server.port=8501", "--server.address=0.0.0.0"]
+          args: ["run", "dashboards/streamlit_app.py", "--server.port=8501", "--server.address=0.0.0.0", "--server.headless=true"]
           ports:
             - {name: http, containerPort: 8501}
           envFrom:
@@ -1157,6 +1608,8 @@ Running but not Ready = failing readiness probe.
 | kind pod stuck in `ErrImageNeverPull` or `ImagePullBackOff` | Image not loaded: `kind load docker-image <tag> --name capmkt`; avoid `:latest` |
 | WSL feels slow or runs out of memory | Raise `memory` in `.wslconfig`, `wsl --shutdown`; delete unused images with `docker system prune` |
 | `dbt` fails writing logs in a pod | Read-only root filesystem: point `DBT_LOG_PATH` and `DBT_TARGET_PATH` at an emptyDir |
+| `airflow db migrate`: `server closed the connection unexpectedly` on port 5433 or 5432 | Airflow's URL port differs from the published Docker port, or another process owns the port: use the 4-step diagnosis in L0.8 and keep `PG_HOST_PORT` as the single source of truth |
+| `airflow db migrate`: `No module named 'asyncpg'` | Airflow installed without the Postgres extra: `uv pip install "apache-airflow[postgres]==<version>" --constraint <constraints URL>` (see L0.8) |
 | Helm `invalid ownership metadata` on install | A resource with the same name exists from raw manifests: delete the namespace first |
 
 ---
@@ -1185,3 +1638,226 @@ Running but not Ready = failing readiness probe.
 **Be ready to say honestly:** "I ran this on kind and compose, with my own project. The AWS side
 (ECS or EKS, IAM, ECR) is the next phase, and I know the differences are managed control plane,
 IAM-based access, cloud storage classes and load balancers."
+
+---
+
+## Appendix D: Optional experiment: OpenVINO on the Intel UHD 620 (time-box: 2 hours, after L10)
+
+**Read this first.** This is a side-quest, not part of the data-ops skill set the interview feedback asked for (Docker, Kubernetes, AWS,
+Snowflake). Do it only after L10, and stop at the gate below if it does not work. Reasons to be realistic:
+
+- **The UHD 620 is an older integrated GPU (Intel Gen9.5).** GPU access inside WSL2 goes through the `/dev/dxg` device, and Intel's compute drivers
+  mainly target newer graphics (Arc, Xe, recent Core generations) there. As far as I know, Gen9 support in WSL2 is not guaranteed and
+  Intel's current compute runtime has moved older generations to a legacy branch. I cannot test your machine, so treat support as unknown until
+  the gate passes.
+- **Gains would be small anyway.** The pipeline you are building is I/O and SQL bound. An 8th-gen laptop CPU runs OpenVINO well on its own.
+- **A kind cluster cannot use it.** Kubernetes GPU scheduling needs a device plugin and a real device node; kind nodes are containers inside
+  WSL2, and the Intel plugin expects `/dev/dri` while WSL2 exposes `/dev/dxg`.
+
+### D.1 Feasibility gate (15 minutes). If it fails, stop.
+
+```bash
+ls -l /dev/dxg                              # must exist (GPU paravirtualisation is on)
+ls /usr/lib/wsl/lib | head                  # WSL GPU user-space libraries
+sudo apt install -y clinfo && clinfo -l     # any OpenCL platform with an Intel device?
+
+uv venv /tmp/ov --python 3.11 && source /tmp/ov/bin/activate
+uv pip install openvino
+python -c "from openvino import Core; print(Core().available_devices)"
+deactivate
+```
+
+| Result | Meaning |
+| ------ | ------- |
+| `['CPU']` only | The GPU plugin cannot see your iGPU in WSL2. **Stop.** Use the CPU device, which is fully supported and fine for this project |
+| `['CPU', 'GPU']` | Continue to D.2 |
+
+Keep your Windows Intel graphics driver up to date before concluding it does not work, then rerun the gate once.
+
+### D.2 If the gate passes: run it in plain Docker (not kind)
+
+The container needs three things: the Intel OpenCL runtime installed inside it, the WSL GPU device `/dev/dxg`, and the WSL GPU
+libraries from `/usr/lib/wsl`. This image is **separate from the pipeline image**, so it may use a different Python version.
+
+**Step 0: record what works on the host** (so the container can match it):
+
+```bash
+ls -l /dev/dxg /dev/dri 2>&1 | head                        # /dev/dxg must exist
+ls /usr/lib/wsl/lib | head                                 # WSL GPU libraries
+dpkg -l | grep -i -E 'intel-opencl|libigc|intel-igc|libigdgmm|level-zero|ocl-icd' | awk '{print $2, $3}'
+cat /etc/OpenCL/vendors/*.icd                              # which OpenCL driver is registered
+```
+
+Save the package list in `docs/lab/openvino.md`. If the container later shows no GPU, these versions and their source (Ubuntu archive or Intel's apt repository) are what
+to match.
+
+**Step 1: create the files.**
+
+`scripts/ov_bench.py` (builds a small model in memory, so nothing needs to be downloaded):
+
+```python
+"""Compare OpenVINO CPU vs GPU on a small MLP built in memory."""
+import os
+import time
+
+import numpy as np
+import openvino as ov
+
+try:
+    from openvino import opset13 as ops
+except ImportError:  # older OpenVINO releases
+    from openvino.runtime import opset13 as ops
+
+BATCH, WIDTH, LAYERS, ITERS = 64, 1024, 4, 100
+
+
+def build_model() -> ov.Model:
+    rng = np.random.default_rng(0)
+    x = ops.parameter([BATCH, WIDTH], dtype=np.float32, name="x")
+    y = x
+    for _ in range(LAYERS):
+        w = ops.constant((rng.standard_normal((WIDTH, WIDTH)) * 0.03).astype(np.float32))
+        y = ops.relu(ops.matmul(y, w, False, False))
+    return ov.Model([y], [x], "mlp")
+
+
+def bench(core: ov.Core, model: ov.Model, device: str, data: np.ndarray):
+    t0 = time.perf_counter()
+    compiled = core.compile_model(model, device, {"PERFORMANCE_HINT": "LATENCY"})
+    compile_s = time.perf_counter() - t0
+    req = compiled.create_infer_request()
+    for _ in range(10):                      # warm-up
+        req.infer(data)
+    times = []
+    for _ in range(ITERS):
+        t = time.perf_counter()
+        req.infer(data)
+        times.append((time.perf_counter() - t) * 1000)
+    out = req.get_output_tensor(0).data.copy()
+    return compile_s, float(np.median(times)), float(np.percentile(times, 95)), out
+
+
+def main() -> None:
+    core = ov.Core()
+    cache = os.environ.get("OV_CACHE_DIR")
+    if cache:
+        core.set_property({"CACHE_DIR": cache})   # GPU kernels compile once, then load from cache
+    print("OpenVINO", ov.get_version())
+    print("devices:", core.available_devices)
+    model = build_model()
+    data = np.random.default_rng(1).standard_normal((BATCH, WIDTH)).astype(np.float32)
+    results = {}
+    for device in ("CPU", "GPU"):
+        if device not in core.available_devices:
+            print(f"{device}: not available")
+            continue
+        name = core.get_property(device, "FULL_DEVICE_NAME")
+        compile_s, p50, p95, out = bench(core, model, device, data)
+        results[device] = out
+        print(f"{device:3} | {name} | compile {compile_s:6.2f}s | p50 {p50:7.2f} ms | p95 {p95:7.2f} ms")
+    if len(results) == 2:
+        diff = float(np.max(np.abs(results["CPU"] - results["GPU"])) / (np.max(np.abs(results["CPU"])) + 1e-9))
+        print(f"max relative difference CPU vs GPU: {diff:.4f} (GPU may compute in FP16, so a few 1e-3 to 1e-2 is normal)")
+
+
+if __name__ == "__main__":
+    main()
+```
+
+`docker/openvino/Dockerfile`:
+
+```dockerfile
+# syntax=docker/dockerfile:1
+FROM ubuntu:24.04
+
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      ca-certificates python3 python3-venv clinfo ocl-icd-libopencl1 intel-opencl-icd \
+ && rm -rf /var/lib/apt/lists/*
+
+RUN python3 -m venv /opt/venv && /opt/venv/bin/pip install --no-cache-dir openvino numpy
+
+# WSL exposes the GPU user-space libraries here; they are mounted at run time, not baked in
+ENV PATH="/opt/venv/bin:$PATH" \
+    LD_LIBRARY_PATH="/usr/lib/wsl/lib" \
+    PYTHONUNBUFFERED=1
+WORKDIR /app
+COPY scripts/ov_bench.py /app/ov_bench.py
+CMD ["python", "ov_bench.py"]
+```
+
+**Step 2: build** (from the repo root, so the build context contains `scripts/`):
+
+```bash
+docker build -f docker/openvino/Dockerfile -t capmkt-openvino:dev .
+docker images capmkt-openvino
+```
+
+**Step 3: test in four steps.** Each step proves one more layer; stop at the first failure and use the table below.
+
+```bash
+RUN="docker run --rm --device /dev/dxg -v /usr/lib/wsl:/usr/lib/wsl capmkt-openvino:dev"
+
+$RUN ls -l /dev/dxg                                  # 1. the device is visible inside the container
+$RUN clinfo -l                                       # 2. OpenCL sees "Intel(R) Graphics [0x3ea0]"
+$RUN python -c "from openvino import Core; print(Core().available_devices)"    # 3. ['CPU', 'GPU']
+$RUN                                                 # 4. the benchmark (default command)
+```
+
+The first GPU run can take a while, because OpenVINO compiles GPU kernels. To make later runs fast, keep a cache in a volume:
+
+```bash
+docker volume create ov-cache
+docker run --rm --device /dev/dxg -v /usr/lib/wsl:/usr/lib/wsl -v ov-cache:/cache -e OV_CACHE_DIR=/cache capmkt-openvino:dev
+```
+
+Expect output like `CPU | Intel(R) Core(TM) ... | compile ... | p50 ... ms` and the same for `GPU | Intel(R) UHD Graphics ...`. Do not
+assume the GPU wins: for small models on a UHD 620 the CPU is often as fast or faster. Record whichever you measure.
+
+| Symptom in the container | Cause and fix |
+| ------------------------ | ------------- |
+| Step 1: `No such file or directory` | The `--device /dev/dxg` flag is missing, or `/dev/dxg` is absent on the host (update WSL: `wsl --update`, then `wsl --shutdown`) |
+| Step 2: `clinfo` lists no platforms | The Intel OpenCL runtime inside the image does not match what works on the host. Compare `dpkg -l` output from Step 0 with `docker run --rm capmkt-openvino:dev dpkg -l \| grep -i intel`, and install the same package source and versions in the Dockerfile |
+| Step 2 works, step 3 shows only `['CPU']` | `LD_LIBRARY_PATH` or the `/usr/lib/wsl` mount is missing: confirm both are in the command. Try `-e OCL_ICD_VENDORS=/etc/OpenCL/vendors` |
+| Permission errors opening `/dev/dxg` | Check `ls -l /dev/dxg` on the host. As a test only, add `--privileged` to confirm it is a permissions issue, then remove it |
+| Benchmark crashes or hangs on first GPU run | Kernel compilation is slow, not stuck: wait a few minutes once, then use the cache volume. If it still fails, rerun with only `CPU` to confirm the rest works |
+| GPU result differs from CPU by more than about `0.05` | Check the difference is not in the first iteration only; the GPU runs in lower precision by default, so small differences are normal, large ones are not |
+
+**Step 4: add shortcuts and record results.**
+
+Makefile (TAB-indented):
+
+```make
+ov-build:
+	docker build -f docker/openvino/Dockerfile -t capmkt-openvino:dev .
+
+ov-run:
+	docker run --rm --device /dev/dxg -v /usr/lib/wsl:/usr/lib/wsl -v ov-cache:/cache -e OV_CACHE_DIR=/cache capmkt-openvino:dev
+```
+
+The same thing as an optional compose service, in the `services:` section (and `ov-cache: {}` under the top-level `volumes:`), so it never starts with the main stack:
+
+```yaml
+  openvino:
+    image: capmkt-openvino:dev
+    profiles: ["gpu"]
+    devices:
+      - /dev/dxg:/dev/dxg
+    volumes:
+      - /usr/lib/wsl:/usr/lib/wsl:ro
+      - ov-cache:/cache
+    environment:
+      OV_CACHE_DIR: /cache
+```
+
+Run it with `docker compose --profile gpu run --rm openvino`. Then write `docs/lab/openvino.md` with: the Step 0 package list, the output of Step 3,
+the benchmark table (CPU vs GPU: compile time, p50, p95, relative difference), and two sentences on what you conclude. A measured result,
+including "the CPU was faster", is more credible in an interview than a claim that the GPU is better.
+
+### D.3 What is worth showing in a data-ops portfolio
+
+- **CPU inference as a Kubernetes batch job.** Package a small OpenVINO model (for example sentiment or embeddings over corporate-announcement text)
+  as an image, and run it as a Job or CronJob in your kind cluster exactly like the ingest job. It demonstrates containerised ML batch work without any GPU dependency.
+- **The GPU request as a documented design note.** On a real cluster, a pod asks for a GPU through a device-plugin resource
+  (for example `gpu.intel.com/i915: 1` with the Intel GPU device plugin, or `nvidia.com/gpu: 1` with NVIDIA's). Write that as a short section in
+  `docs/architecture.md` and say plainly that you did not run it on kind, which is the honest and interview-safe way to present it.
