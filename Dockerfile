@@ -26,6 +26,7 @@ COPY --from=builder --chown=app:app /app /app
 ENV PATH="/app/.venv/bin:$PATH" \
     PYTHONUNBUFFERED=1 \
     DBT_PROFILES_DIR=/app/dbt
+RUN mkdir -p /app/data/landing && chown -R 10001:10001 /app/data
 USER 10001
 ENTRYPOINT ["python", "-m", "capmkt_data_platform.cli"]
 CMD ["--help"]

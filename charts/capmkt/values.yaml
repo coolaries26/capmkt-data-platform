@@ -1,9 +1,9 @@
 image:
   repository: capmkt
-  tag: "0.1.0"
+  tag: "0.2.0"
   pullPolicy: IfNotPresent
 
-existingSecret: capmkt-db     # created out of band, never in values or git
+existingSecret: capmkt-db     # created out of band (make helm-up), never in values or git
 
 config:
   PGHOST: postgres
@@ -13,14 +13,54 @@ postgres:
   enabled: true
   storage: 2Gi
 
+# Daily load: a CronJob that runs `ingest --date today` (India date)
 ingest:
   enabled: true
   schedule: "30 19 * * 1-5"
   timeZone: Asia/Kolkata
-  args: ["load-sample"]
+  dataset: bhavcopy_cm
+  date: today
+  noFileIsSuccess: true       # exit 99 = no file (holiday / not published yet) is NOT a failed run
   resources:
-    requests: {cpu: 100m, memory: 128Mi}
-    limits: {memory: 256Mi}
+    requests: {cpu: 100m, memory: 256Mi}
+    limits: {memory: 1Gi}
+
+# One-off historical load: a Job. Start it with
+#   helm upgrade --install capmkt charts/capmkt -n capmkt --reuse-values \
+#     --set backfill.enabled=true --set backfill.start=2026-10-01 --set backfill.end=today
+backfill:
+  enabled: false
+  dataset: bhavcopy_cm
+  start: ""
+  end: today
+  pauseSeconds: 2
+  deadlineSeconds: 7200
+  resources:
+    requests: {cpu: 100m, memory: 256Mi}
+    limits: {memory: 1Gi}
+
+# One-off dbt run: a Job. dbt.command is a dbt sub-command (debug, build, snapshot, test, ...)
+#   helm upgrade --install capmkt charts/capmkt -n capmkt --reuse-values \
+#     --set dbt.enabled=true --set dbt.command=debug
+dbt:
+  enabled: false
+  command: debug
+  deadlineSeconds: 1800
+  resources:
+    requests: {cpu: 100m, memory: 256Mi}
+    limits: {memory: 1Gi}
+
+# Only needed if something on your network re-signs HTTPS traffic (antivirus HTTPS scanning,
+# a company proxy). Name of a ConfigMap with one key, ca-bundle.pem = public CAs + that extra root.
+# Create it with the commands in the lab guide, then: --set tls.caConfigMap=capmkt-ca
+tls:
+  caConfigMap: ""
+
+# Optional DNS tweak for the batch pods. Kubernetes' default (ndots: 5) makes a name such as
+# nsearchives.nseindia.com try several search domains first; on some home networks one of those
+# lookups is answered by the wrong host. Try "1" if downloads fail only inside the cluster.
+dns:
+  ndots: ""
 
 streamlit:
   enabled: true

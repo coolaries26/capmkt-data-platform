@@ -1,42 +1,106 @@
-from datetime import timedelta
-import pendulum
-from airflow.sdk import DAG
-from airflow.providers.standard.operators.bash import BashOperator
+"""capmkt_daily: run the pipeline image on Kubernetes, one Pod per step.
 
-PROJECT = "/home/alsriva/projects/capmkt-data-platform"
-ENV = f"cd {PROJECT} && set -a && source .env && set +a && "
-PY = f"{PROJECT}/.venv/bin/python"
-DBT = f"{PROJECT}/.venv/bin/dbt"
-DS = "{{ ds }}"
+Airflow only schedules and coordinates. The work happens in the `capmkt` image,
+using the commands that already exist in capmkt_data_platform.cli.
+
+Exit codes of the CLI (see cli.py):
+    0   success
+    99  NSE has no file for that date (holiday or not published yet)
+        -> the task is marked SKIPPED and everything downstream is skipped
+    1   failure -> the task fails and Airflow retries it
+
+Prerequisites (in the Airflow venv, with the constraint file for your Airflow version):
+    uv pip install apache-airflow-providers-cncf-kubernetes --constraint <constraints URL>
+The image tag must be loaded into kind first: kind load docker-image capmkt:<tag> --name capmkt
+"""
+
+from datetime import timedelta
+
+import pendulum
+from airflow.providers.cncf.kubernetes.operators.pod import KubernetesPodOperator
+from airflow.sdk import DAG
+from kubernetes.client import models as k8s
+
+NAMESPACE = "capmkt"
+KUBE_CONFIG = "/home/alsriva/.kube/config"  # Airflow runs in WSL, outside the cluster
+KUBE_CONTEXT = "kind-capmkt"
+
+# Change the tag without editing this file: Admin > Variables > capmkt_image
+IMAGE = "{{ var.value.get('capmkt_image', 'capmkt:0.2.0') }}"
+
+# Verify once with `airflow dags test capmkt_daily <date>` that this renders the date you expect.
+RUN_DATE = "{{ ds }}"
+
+# Same ConfigMap and Secret the Helm chart and raw manifests use
+ENV_FROM = [
+    k8s.V1EnvFromSource(config_map_ref=k8s.V1ConfigMapEnvSource(name="capmkt-config")),
+    k8s.V1EnvFromSource(secret_ref=k8s.V1SecretEnvSource(name="capmkt-db")),
+]
+
+TMP_VOLUME = k8s.V1Volume(name="tmp", empty_dir=k8s.V1EmptyDirVolumeSource())
+TMP_MOUNT = k8s.V1VolumeMount(name="tmp", mount_path="/tmp")
+
+
+def pod_step(task_id: str, *, arguments: list[str], cmds: list[str] | None = None, **kwargs):
+    """One pipeline step = one short-lived Pod running the capmkt image."""
+    return KubernetesPodOperator(
+        task_id=task_id,
+        name=f"capmkt-{task_id}".replace("_", "-"),
+        namespace=NAMESPACE,
+        image=IMAGE,
+        image_pull_policy="IfNotPresent",
+        cmds=cmds,  # None keeps the image ENTRYPOINT (python -m capmkt_data_platform.cli)
+        arguments=arguments,
+        env_from=ENV_FROM,
+        env_vars={
+            # CHECK the real variable name in settings.py (landing directory). Writable scratch space:
+            "LANDING_DIR": "/tmp/landing",
+            "DBT_TARGET_PATH": "/tmp/dbt-target",
+            "DBT_LOG_PATH": "/tmp/dbt-logs",
+        },
+        volumes=[TMP_VOLUME],
+        volume_mounts=[TMP_MOUNT],
+        security_context=k8s.V1PodSecurityContext(run_as_non_root=True, run_as_user=10001),
+        container_resources=k8s.V1ResourceRequirements(
+            requests={"cpu": "100m", "memory": "256Mi"},
+            limits={"memory": "1Gi"},
+        ),
+        # Resolve names like nsearchives.nseindia.com as-is first. With the Kubernetes default (ndots:5)
+        # a home-network search domain with a wildcard DNS record can hijack the lookup.
+        dns_config=k8s.V1PodDNSConfig(
+            options=[k8s.V1PodDNSConfigOption(name="ndots", value="1")]
+        ),
+        in_cluster=False,
+        config_file=KUBE_CONFIG,
+        cluster_context=KUBE_CONTEXT,
+        get_logs=True,
+        on_finish_action="delete_pod",
+        startup_timeout_seconds=300,
+        **kwargs,
+    )
+
 
 with DAG(
     dag_id="capmkt_daily",
     schedule="30 19 * * 1-5",
-    start_date=pendulum.datetime(2026, 11, 9, tz="Asia/Kolkata"),
+    start_date=pendulum.datetime(2026, 12, 1, tz="Asia/Kolkata"),
     catchup=False,
     max_active_runs=1,
     default_args={"retries": 3, "retry_delay": timedelta(minutes=15)},
     tags=["capmkt"],
-) as dag:
-    # exit code 99 = "not a trading day" → BashOperator marks the task skipped, downstream skipped
-    is_trading_day = BashOperator(
-        task_id="is_trading_day",
-        bash_command=ENV + f"{PY} -m capmkt_data_platform.cli is_trading_day --date {DS}",
-    )
-    ingest = BashOperator(
-        task_id="ingest_bhavcopy",
-        bash_command=ENV
-        + f"{PY} -m capmkt.cli ingest --dataset bhavcopy_cm --date {DS}",
-    )
-    snapshot = BashOperator(
-        task_id="dbt_snapshot", bash_command=ENV + f"{DBT} snapshot --project-dir dbt"
-    )
-    build = BashOperator(
-        task_id="dbt_build", bash_command=ENV + f"{DBT} build --project-dir dbt"
-    )
-    dq = BashOperator(
-        task_id="dq_summary",
-        bash_command=ENV + f"{PY} -m capmkt.cli dq-summary --date {DS}",
+):
+    # Download (if needed), parse and load one trade date. Exit 99 = no file -> skip the rest.
+    ingest = pod_step(
+        "ingest",
+        arguments=["ingest", "--dataset", "bhavcopy_cm", "--date", RUN_DATE],
+        skip_on_exit_code=99,
     )
 
-    is_trading_day >> ingest >> snapshot >> build >> dq
+    # No dbt models exist yet (only macros), so this is a no-op until Phase 2 adds them.
+    dbt_build = pod_step(
+        "dbt_build",
+        cmds=["dbt"],
+        arguments=["build", "--project-dir", "dbt"],
+    )
+
+    ingest >> dbt_build

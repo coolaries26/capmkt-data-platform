@@ -1,16 +1,18 @@
 """Command line interface.
 
     python -m capmkt_data_platform.cli download --date 2026-11-06
-    python -m capmkt_data_platform.cli backfill --start 2025-07-01 --end 2026-11-06
+    python -m capmkt_data_platform.cli ingest --date today
+    python -m capmkt_data_platform.cli ingest-range --start 2025-07-01 --end today
+    python -m capmkt_data_platform.cli backfill --start 2025-07-01 --end 2026-11-06   (download only)
     python -m capmkt_data_platform.cli healthcheck
     python -m capmkt_data_platform.cli load-sample
 
-Exit codes (designed for Airflow's BashOperator):
-    0   success (downloaded, or a valid cached file was reused)
-    99  no file on the server  -> BashOperator marks the task SKIPPED
-    1   failure                -> task fails and Airflow retries
+Exit codes (designed for Airflow and Kubernetes):
+    0   success (downloaded or loaded, or a valid cached file was reused)
+    99  no file on the server  -> Airflow marks the task SKIPPED; the Helm CronJob treats it as success
+    1   failure                -> task fails and is retried
 
-The last line printed on stdout is a JSON document, which BashOperator can push to
+The last line printed on stdout is a JSON document, which Airflow can push to
 XCom. Logs go to stderr.
 """
 
@@ -19,6 +21,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import time
 from collections import Counter
 from datetime import date, datetime
 from pathlib import Path
@@ -27,6 +30,7 @@ from typing import Annotated
 import psycopg
 import typer
 
+from capmkt_data_platform.dates import parse_trade_date
 from capmkt_data_platform.db import connect
 from capmkt_data_platform.ingest.loader import (
     SUCCESS,
@@ -41,6 +45,7 @@ from capmkt_data_platform.ingest.nse_client import (
     NO_FILE,
     NseClient,
     NseError,
+    iter_weekdays,
     read_csv_member,
 )
 from capmkt_data_platform.ingest.parser import ParseError, parse_bhavcopy
@@ -73,11 +78,21 @@ def _emit(payload: dict) -> None:
     typer.echo(json.dumps(payload, default=str))
 
 
+def _parse_day(value: str) -> date:
+    """Parse YYYY-MM-DD, 'today' or 'yesterday' (India date) for a CLI option."""
+    try:
+        return parse_trade_date(value)
+    except ValueError as exc:
+        raise typer.BadParameter(str(exc)) from exc
+
+
 # ---------for WSL docker and airflow-----------
 def _dsn() -> str:
+    # 5432 is the port INSIDE the Docker network. The published host port (for example 5433)
+    # is only for tools running on your machine and must never be the default here.
     return (
         f"host={os.environ.get('PGHOST', 'localhost')} "
-        f"port={os.environ.get('PGPORT', '5433')} "
+        f"port={os.environ.get('PGPORT', '5432')} "
         f"dbname={os.environ['PGDATABASE']} "
         f"user={os.environ['PGUSER']} "
         f"password={os.environ['PGPASSWORD']}"
@@ -170,7 +185,10 @@ def backfill(
         ),
     ] = False,
 ) -> None:
-    """Download every weekday in a date range. Holidays show up as NO_FILE, which is fine."""
+    """Download (only) every weekday in a date range. Holidays show up as NO_FILE, which is fine.
+
+    This does NOT load anything into the database. Use `ingest-range` to download and load.
+    """
     settings = get_settings()
     try:
         cfg = load_dataset(settings.datasets_file, dataset)
@@ -194,33 +212,18 @@ def backfill(
     raise typer.Exit(EXIT_FAILED if failed_dates else EXIT_OK)
 
 
-@app.command()
-def ingest(
-    trade_date: Annotated[
-        datetime, typer.Option("--date", formats=[DATE_FORMAT], help="YYYY-MM-DD")
-    ],
-    dataset: Annotated[str, typer.Option("--dataset")] = "bhavcopy_cm",
-    force: Annotated[
-        bool, typer.Option("--force", help="Re-download even if a file exists")
-    ] = False,
-    fail_on_missing: Annotated[
-        bool,
-        typer.Option(
-            "--fail-on-missing",
-            help="Exit 1 (retry) instead of 99 (skip) when the file is missing.",
-        ),
-    ] = False,
-) -> None:
-    """Download one day's file (if needed) and load it into the raw table."""
-    settings = get_settings()
-    try:
-        cfg = load_dataset(settings.datasets_file, dataset)
-    except MetadataError as exc:
-        log.error("%s", exc)
-        raise typer.Exit(EXIT_FAILED) from exc
-
-    download_res = build_client(settings).download_day(
-        dataset, cfg["url_template"], trade_date.date(), force=force
+def _ingest_one(
+    settings: Settings,
+    cfg: dict,
+    dataset: str,
+    day: date,
+    *,
+    client: NseClient | None = None,
+    force: bool = False,
+) -> tuple[int, dict]:
+    """Download (if needed) and load one trade date. Returns (exit_code, json_payload)."""
+    download_res = (client or build_client(settings)).download_day(
+        dataset, cfg["url_template"], day, force=force
     )
 
     audit_conn = data_conn = None
@@ -238,19 +241,109 @@ def ingest(
         RuntimeError,
     ) as exc:  # database unreachable, or no PGPASSWORD
         log.error("database error: %s", exc)
-        _emit({"download": download_res.to_dict(), "load": None, "error": str(exc)})
-        raise typer.Exit(EXIT_FAILED) from exc
+        return EXIT_FAILED, {
+            "download": download_res.to_dict(),
+            "load": None,
+            "error": str(exc),
+        }
     finally:
         for conn in (data_conn, audit_conn):
             if conn is not None:
                 conn.close()
 
-    _emit({"download": download_res.to_dict(), "load": load.to_dict()})
+    payload = {"download": download_res.to_dict(), "load": load.to_dict()}
     if load.status == SUCCESS:
-        raise typer.Exit(EXIT_OK)
+        return EXIT_OK, payload
     if download_res.status == NO_FILE:
-        raise typer.Exit(EXIT_FAILED if fail_on_missing else EXIT_NO_FILE)
-    raise typer.Exit(EXIT_FAILED)
+        return EXIT_NO_FILE, payload
+    return EXIT_FAILED, payload
+
+
+@app.command()
+def ingest(
+    trade_date: Annotated[
+        str,
+        typer.Option(
+            "--date", help="YYYY-MM-DD, 'today' or 'yesterday' (India date)"
+        ),
+    ],
+    dataset: Annotated[str, typer.Option("--dataset")] = "bhavcopy_cm",
+    force: Annotated[
+        bool, typer.Option("--force", help="Re-download even if a file exists")
+    ] = False,
+    fail_on_missing: Annotated[
+        bool,
+        typer.Option(
+            "--fail-on-missing",
+            help="Exit 1 (retry) instead of 99 (skip) when the file is missing.",
+        ),
+    ] = False,
+) -> None:
+    """Download one day's file (if needed) and load it into the raw table."""
+    settings = get_settings()
+    day = _parse_day(trade_date)
+    try:
+        cfg = load_dataset(settings.datasets_file, dataset)
+    except MetadataError as exc:
+        log.error("%s", exc)
+        raise typer.Exit(EXIT_FAILED) from exc
+
+    code, payload = _ingest_one(settings, cfg, dataset, day, force=force)
+    _emit(payload)
+    if code == EXIT_NO_FILE and fail_on_missing:
+        code = EXIT_FAILED
+    raise typer.Exit(code)
+
+
+@app.command("ingest-range")
+def ingest_range(
+    start: Annotated[str, typer.Option("--start", help="YYYY-MM-DD")],
+    end: Annotated[
+        str, typer.Option("--end", help="YYYY-MM-DD, 'today' or 'yesterday'")
+    ] = "today",
+    dataset: Annotated[str, typer.Option("--dataset")] = "bhavcopy_cm",
+    pause: Annotated[
+        float | None, typer.Option("--pause", help="Seconds between dates")
+    ] = None,
+    force: Annotated[bool, typer.Option("--force")] = False,
+) -> None:
+    """Download AND load every weekday in a range.
+
+    Safe to re-run: each date is replaced atomically, so repeating a range gives the same
+    result. Holidays are reported as NO_FILE and do not fail the run.
+    """
+    settings = get_settings()
+    first, last = _parse_day(start), _parse_day(end)
+    if first > last:
+        raise typer.BadParameter("--start must not be after --end")
+    try:
+        cfg = load_dataset(settings.datasets_file, dataset)
+    except MetadataError as exc:
+        log.error("%s", exc)
+        raise typer.Exit(EXIT_FAILED) from exc
+
+    client = build_client(settings)
+    pause_seconds = settings.request_pause_seconds if pause is None else pause
+    counts: Counter[str] = Counter()
+    failed_dates: list[str] = []
+    for index, day in enumerate(iter_weekdays(first, last)):
+        if index:
+            time.sleep(pause_seconds)
+        code, _payload = _ingest_one(
+            settings, cfg, dataset, day, client=client, force=force
+        )
+        if code == EXIT_OK:
+            status = "LOADED"
+        elif code == EXIT_NO_FILE:
+            status = "NO_FILE"
+        else:
+            status = "FAILED"
+            failed_dates.append(day.isoformat())
+        counts[status] += 1
+        log.info("%s %s", day.isoformat(), status)
+
+    _emit({"dataset": dataset, "counts": dict(counts), "failed_dates": failed_dates})
+    raise typer.Exit(EXIT_FAILED if failed_dates else EXIT_OK)
 
 
 # ---------for WSL docker and airflow-----------
