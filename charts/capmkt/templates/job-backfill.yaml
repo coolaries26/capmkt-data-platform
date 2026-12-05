@@ -1,0 +1,64 @@
+{{- if .Values.backfill.enabled }}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  # The revision number keeps each helm upgrade from colliding with an earlier (immutable) Job
+  name: {{ .Release.Name }}-backfill-{{ .Release.Revision }}
+  namespace: {{ .Release.Namespace }}
+spec:
+  backoffLimit: 1
+  activeDeadlineSeconds: {{ .Values.backfill.deadlineSeconds }}
+  ttlSecondsAfterFinished: 86400
+  template:
+    spec:
+      restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+      {{- if .Values.dns.ndots }}
+      dnsConfig:
+        options:
+          - name: ndots
+            value: {{ .Values.dns.ndots | quote }}
+      {{- end }}
+      containers:
+        - name: backfill
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args:
+            - ingest-range
+            - --dataset
+            - {{ .Values.backfill.dataset | quote }}
+            - --start
+            - {{ required "backfill.start is required (YYYY-MM-DD)" .Values.backfill.start | quote }}
+            - --end
+            - {{ .Values.backfill.end | quote }}
+            - --pause
+            - {{ .Values.backfill.pauseSeconds | quote }}
+          envFrom:
+            - configMapRef:
+                name: {{ .Release.Name }}-config
+            - secretRef:
+                name: {{ .Values.existingSecret }}
+          resources:
+            {{- toYaml .Values.backfill.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          {{- if .Values.tls.caConfigMap }}
+          env:
+            - name: REQUESTS_CA_BUNDLE
+              value: /etc/capmkt-ca/ca-bundle.pem
+          volumeMounts:
+            - name: ca
+              mountPath: /etc/capmkt-ca
+              readOnly: true
+          {{- end }}
+      {{- if .Values.tls.caConfigMap }}
+      volumes:
+        - name: ca
+          configMap:
+            name: {{ .Values.tls.caConfigMap }}
+      {{- end }}
+{{- end }}

@@ -8,21 +8,39 @@ spec:
   schedule: {{ .Values.ingest.schedule | quote }}
   timeZone: {{ .Values.ingest.timeZone | quote }}
   concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
   jobTemplate:
     spec:
       backoffLimit: 2
       activeDeadlineSeconds: 900
+      ttlSecondsAfterFinished: 86400
       template:
         spec:
           restartPolicy: Never
           securityContext:
             runAsNonRoot: true
             runAsUser: 10001
+          {{- if .Values.dns.ndots }}
+          dnsConfig:
+            options:
+              - name: ndots
+                value: {{ .Values.dns.ndots | quote }}
+          {{- end }}
           containers:
             - name: ingest
               image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
               imagePullPolicy: {{ .Values.image.pullPolicy }}
-              args: {{ toJson .Values.ingest.args }}
+              command: ["sh", "-c"]
+              args:
+                - |
+                  python -m capmkt_data_platform.cli ingest --dataset {{ .Values.ingest.dataset | quote }} --date {{ .Values.ingest.date | quote }}
+                  rc=$?
+                  {{- if .Values.ingest.noFileIsSuccess }}
+                  if [ "$rc" -eq 99 ]; then echo "no file for this date (holiday or not yet published): treating as success"; exit 0; fi
+                  {{- end }}
+                  exit $rc
               envFrom:
                 - configMapRef:
                     name: {{ .Release.Name }}-config
@@ -30,4 +48,23 @@ spec:
                     name: {{ .Values.existingSecret }}
               resources:
                 {{- toYaml .Values.ingest.resources | nindent 16 }}
+              securityContext:
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop: ["ALL"]
+              {{- if .Values.tls.caConfigMap }}
+              env:
+                - name: REQUESTS_CA_BUNDLE
+                  value: /etc/capmkt-ca/ca-bundle.pem
+              volumeMounts:
+                - name: ca
+                  mountPath: /etc/capmkt-ca
+                  readOnly: true
+              {{- end }}
+          {{- if .Values.tls.caConfigMap }}
+          volumes:
+            - name: ca
+              configMap:
+                name: {{ .Values.tls.caConfigMap }}
+          {{- end }}
 {{- end }}

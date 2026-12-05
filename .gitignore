@@ -47,3 +47,5 @@ dbt/.user.yml
 
 #k8s
 kubectl
+certs/
+values-local.yaml

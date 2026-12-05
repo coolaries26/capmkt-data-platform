@@ -1,0 +1,40 @@
+# Secrets and local state: must never be copied into an image
+.env
+.env.*
+!.env.example
+data/
+logs/
+*.zip
+*.parquet
+
+# Environments, caches, VCS
+.git
+.gitignore
+.venv
+**/__pycache__
+*.pyc
+.pytest_cache
+.ruff_cache
+.vscode
+.pre-commit-config.yaml
+
+# dbt build output (recreated at run time)
+dbt/target
+dbt/dbt_packages
+dbt/logs
+
+# Not needed inside the pipeline image
+tests/
+docs/
+k8s/
+charts/
+docker/
+airflow/
+.github/
+Makefile
+docker-compose.yml
+kind-config.yaml
+er.email
+
+# NOTE: keep README.md, pyproject.toml, uv.lock, src/, config/, dbt/, dashboards/ and scripts/ in the context.
+# pyproject.toml declares readme = "README.md", so the uv_build step fails if README.md is excluded.

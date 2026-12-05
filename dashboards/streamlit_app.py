@@ -21,8 +21,17 @@ def query(sql: str) -> pd.DataFrame:
 
 
 st.subheader("Ingestion log")
-st.dataframe(query("select load_id, dataset, trade_date, status, rows_loaded, finished_at "
-                   "from audit.ingestion_log order by load_id desc limit 20"))
+st.dataframe(
+    query(
+        "select load_id, dataset, trade_date, status, rows_loaded, finished_at "
+        "from audit.ingestion_log order by load_id desc limit 20"
+    )
+)
 st.subheader("Rows per trade date")
-st.bar_chart(query("select trade_date, count(*) as rows from raw.bhavcopy_cm group by 1 order by 1"),
-             x="trade_date", y="rows")
+st.bar_chart(
+    query(
+        "select trade_date, count(*) as rows from raw.bhavcopy_cm group by 1 order by 1"
+    ),
+    x="trade_date",
+    y="rows",
+)

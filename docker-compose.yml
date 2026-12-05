@@ -11,6 +11,8 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+    volumes:
+      - landing:/app/data/landing
   postgres:
     image: postgres:16
     container_name: capmkt-postgres
@@ -63,3 +65,5 @@ services:
 volumes:
   pgdata: {}
   ov-cache: {}
+  landing: {}
+
