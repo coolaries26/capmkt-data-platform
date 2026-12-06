@@ -84,6 +84,40 @@ provisioned on AWS with Terraform, orchestrated with Airflow, shipped with Jenki
 6. **Same models, two warehouses.** Postgres for fast local development, Snowflake as the target.
    Dialect differences are handled with `adapter.dispatch`, not forks.
 
+### 2.5 Postgresql db connection details:
+At the moment there are 2 PostgreSQL server, and hey do different jobs, and the real problem isn't resource use, it's that the two hold different data. Here is what each one is for:
+
+| | Compose Postgres (`make db-up`) | Cluster Postgres (`make helm-up`) |
+| - | --- | --- |
+| Where it runs | Docker on WSL, host port 5433 | A StatefulSet inside kind |
+| Who uses it | Airflow's metadata (`airflow_meta`), local `uv run` commands and tests, Windows tools | The pipeline Jobs and CronJob, the cluster dashboard |
+| Data | Your local dev loads | What the Pods loaded (the 3,732 rows) |
+
+**Keep both, but give each one a fixed role.**
+- **Compose Postgres:** Airflow's metadata and local development. This is the one Airflow needs running, because Airflow lives in WSL and expects it on `localhost:5433`.
+- **Cluster Postgres:** pipeline data, whenever the pipeline runs on Kubernetes. This is the one that matters for the portfolio.
+- **Stop what you no longer need:** the compose pipeline services are now redundant. `docker compose stop streamlit` frees memory, and so does `kind delete cluster` when you aren't working on Kubernetes. A Postgres idle costs very little, so memory isn't the main reason to simplify.
+
+**To avoid mixing them up, added a helper target** to Makefile (TAB-indented):
+
+```make
+psql-k8s:
+	kubectl -n capmkt exec -it postgres-0 -- sh -c 'psql -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"'
+```
+
+`make psql` is the compose database, and `make psql-k8s` is the cluster one. For a GUI tool such as DBeaver, run `kubectl -n capmkt port-forward svc/postgres 5434:5432` and connect to `localhost:5434`.
+
+**Could they be merged into one?** Two ways, and I'd avoid both for now:
+1. **Pods use the compose Postgres.** This works if you join that container to kind's Docker network, or use the network's gateway address, but it's fragile. Your network's `domain.name` wildcard DNS (the problem we just fixed) also hijacks single-word external names like `capmkt-postgres` from inside pods. You would have to use a trailing-dot name or an IP.
+2. **Compose Postgres only for Airflow, with SQLite instead.** Airflow's default SQLite is fine for a single-machine dev setup, so compose Postgres could go away completely. You already got the Postgres metadata database working, so I'd leave it unless you want one fewer moving part.
+
+**What changes later:**
+- **Phase 3 and 4 (AWS, Snowflake):** the warehouse moves to Snowflake, and the cluster Postgres is retired (`--set postgres.enabled=false`).
+- **Airflow in the cluster:** if you later run Airflow in Kubernetes from its official Helm chart, it brings its own metadata database, and the compose Postgres is retired too.
+
+So both are temporary, and the cluster one is the stand-in for the real warehouse.
+
+If you want to start cleanly, stop everything with `make db-down` and `make kind-down`, then bring up only what the next task needs. For the Airflow DAG test, that means `make db-up`, `make kind-up`, and `make helm-up IMAGE_TAG=0.2.0`.
 ---
 
 ## 3. Roadmap
@@ -197,6 +231,13 @@ capmkt-data-platform/
 ├── dashboards/streamlit_app.py
 ├── k8s/                            # kind-config.yaml, base/ manifests (Phase 1)
 ├── charts/capmkt/                  # Helm chart (Phase 1)
+    ├── Chart.yaml                  
+    ├── values.yaml
+    └── templates/
+        ├── cronjob-ingest.yaml     # already in the guide
+        ├── configmap.yaml          # new 
+        ├── postgres.yaml           # new
+        └── streamlit.yaml          # new
 ├── terraform/                      # aws/ (Phase 3), snowflake/ (Phase 4)
 ├── airflow/                        # dags/, values.yaml (Phase 5)
 ├── scripts/
@@ -209,7 +250,16 @@ capmkt-data-platform/
     ├── interview_notes.md
     └── daily_log/
 ```
+- configmap.yaml: it turns the config: block in values.yaml into environment variables. Its name must be {{ .Release.Name }}-config, which is what the CronJob and Streamlit templates reference.
+- postgres.yaml: its Service is named exactly postgres, without a release prefix, so PGHOST: postgres still resolves. The whole file is wrapped in {{- if .Values.postgres.enabled }}, so you can switch the database off in values.yaml.
+- streamlit.yaml: it has the Deployment and Service, with the image, tag and replicas read from values.yaml.
+## 5.1 What the lab covers (Thu 19 Nov to Wed 2 Dec, about 3 hours a day)
 
+- **L1 to L5, Docker:** cleanup, Postgres in compose, a multi-stage non-root image, the pipeline running in compose, then a dashboard, an image scan, and a GitHub Actions build that pushes to GHCR.
+- **L6 to L10, Kubernetes:** kind cluster basics, a Postgres StatefulSet, a Job and CronJob for ingest, dbt and Streamlit, and a Helm chart.
+- **Break-it drills:** every day ends with one. Day 9 is a six-fault debugging exercise, which is the closest thing to what an interviewer will probe.
+-- **OpenVINO on the Intel UHD 620:** This is a side quest to experiment using Intel GPU for date processing in pipe-line.
+- **Interview questions:** an appendix of questions to rehearse.
 ---
 
 ## 6. Quick start
@@ -371,6 +421,20 @@ where /* any break_type is not null */
 ---
 
 ## 10. Airflow on WSL (Day 11 to 13)
+Airflow stops being where the work happens and becomes the scheduler and coordinator. Your image does the work, Kubernetes runs it, and Airflow decides when and in what order.
+
+| Layer | Responsibility |
+| ----- | -------------- |
+| `capmkt` image and CLI | The business logic: ingest, parse, load, dbt, DQ |
+| Kubernetes | Where and how each container runs, with resource limits and logs |
+| Helm | Deploying versions of the image, the dashboard and the database |
+| Airflow | When to run, in what order, retries, alerts, backfills, and a UI showing what ran |
+
+**Mechanism.** Each DAG task launches your image as a Pod with the `KubernetesPodOperator`, passing a command such as `ingest --date 2026-12-04`. The task waits for the Pod, streams its logs into the Airflow UI, and marks the task success or failed from the exit code. The Pod is deleted afterwards. Airflow never needs your pipeline code installed, so your Airflow venv stays clean.
+
+**The DAG replaces the CronJob.** Keep both and the pipeline runs twice. When the DAG works, set `spec.suspend: true` on the CronJob (`values.yaml` can switch it off through `ingest.enabled: false`).
+
+A sketch of the DAG (Airflow 3 style; the CLI commands `is-trading-day` and `dq-check` are Phase 2 deliverables, and parameter names depend on your installed provider version, so check them against its docs):
 
 ### 10.1 Install (separate environment)
 ```bash

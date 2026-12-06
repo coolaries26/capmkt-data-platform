@@ -263,9 +263,7 @@ def _ingest_one(
 def ingest(
     trade_date: Annotated[
         str,
-        typer.Option(
-            "--date", help="YYYY-MM-DD, 'today' or 'yesterday' (India date)"
-        ),
+        typer.Option("--date", help="YYYY-MM-DD, 'today' or 'yesterday' (India date)"),
     ],
     dataset: Annotated[str, typer.Option("--dataset")] = "bhavcopy_cm",
     force: Annotated[

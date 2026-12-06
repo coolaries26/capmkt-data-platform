@@ -1,0 +1,40 @@
+version: 2
+
+# meta_columns.csv and meta_dq_rules.csv are GENERATED from config/datasets.yml:
+#   uv run python scripts/sync_metadata_to_seeds.py
+# Commit the CSVs: the pipeline image ships them, and `dbt build` loads them before the models.
+
+seeds:
+  - name: meta_columns
+    description: One row per source column of each dataset, in load order (generated from datasets.yml).
+    config:
+      column_types:
+        dataset: text
+        ordinal: integer
+        source_col: text
+        target_col: text
+        data_type: text
+        in_staging: boolean
+        transform: text
+    columns:
+      - name: dataset
+        data_tests: [not_null]
+      - name: target_col
+        data_tests: [not_null]
+
+  - name: meta_dq_rules
+    description: Data-quality rules per dataset as SQL boolean expressions (generated from datasets.yml).
+    config:
+      column_types:
+        dataset: text
+        rule_name: text
+        rule_expr: text
+        severity: text
+    columns:
+      - name: rule_name
+        data_tests: [not_null]
+      - name: severity
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [error, warn]

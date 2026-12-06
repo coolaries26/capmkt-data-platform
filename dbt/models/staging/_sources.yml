@@ -1,0 +1,33 @@
+version: 2
+
+sources:
+  - name: raw
+    description: Exact source data as loaded by the Python pipeline. Immutable (a trigger blocks UPDATE).
+    schema: raw
+    tables:
+      - name: bhavcopy_cm
+        description: NSE capital market UDiFF bhavcopy, one row per trade_date, symbol and series.
+        loaded_at_field: loaded_at
+        config:
+          freshness:
+            warn_after: {count: 4, period: day}     # covers a weekend plus one holiday
+            error_after: {count: 7, period: day}
+        columns:
+          - name: trade_date
+            data_tests: [not_null]
+          - name: symbol
+            data_tests: [not_null]
+          - name: series
+            data_tests: [not_null]
+          - name: load_id
+            data_tests: [not_null]
+
+  - name: audit
+    description: Every download and load attempt.
+    schema: audit
+    tables:
+      - name: ingestion_log
+        description: One row per load attempt; status SUCCESS marks the load that raw rows belong to.
+        columns:
+          - name: load_id
+            data_tests: [unique, not_null]

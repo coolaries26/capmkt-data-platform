@@ -33,7 +33,7 @@ class Settings(BaseSettings):
     request_pause_seconds: float = 1.0  # polite delay between downloads in backfill
     # PostgreSQL (same variable names as dbt and psql use)
     pghost: str = "localhost"
-    pgport: int = 5432
+    pgport: int = 5434
     pgdatabase: str = "capmkt"
     pguser: str = "capmkt"
     pgpassword: SecretStr | None = None

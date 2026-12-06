@@ -3,7 +3,7 @@
 FROM python:3.11-slim-bookworm AS builder
 # Pin to the version printed by `uv --version` on your machine
 COPY --from=ghcr.io/astral-sh/uv:0.13.9 /uv /uvx /bin/
-ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy
+ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy DBT_SEND_ANONYMOUS_USAGE_STATS=False
 WORKDIR /app
 
 # Dependency layer: rebuilt only when pyproject.toml or uv.lock change
