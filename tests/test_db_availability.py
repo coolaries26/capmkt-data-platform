@@ -15,6 +15,7 @@ def test_db_availability():
     c = psycopg2.connect(
         host=os.getenv("PGHOST"),
         dbname=os.getenv("PGDATABASE"),
+        port=int(os.getenv("PG_HOST_PORT")),
         user=os.getenv("PGUSER"),
         password=os.getenv("PGPASSWORD"),
     )
@@ -25,6 +26,7 @@ def test_db_availability():
 @pytest.mark.integration
 def test_database_is_reachable():
     s = get_settings()
+    print(f"Connecting to {s.pghost}:{s.pgport}/{s.pgdatabase} as {s.pguser}")
     with connect(s) as conn:
         assert conn.execute("select current_database()").fetchone()[0] == s.pgdatabase
         schemas = conn.execute(

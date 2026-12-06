@@ -57,6 +57,8 @@ def pod_step(task_id: str, *, arguments: list[str], cmds: list[str] | None = Non
             "LANDING_DIR": "/tmp/landing",
             "DBT_TARGET_PATH": "/tmp/dbt-target",
             "DBT_LOG_PATH": "/tmp/dbt-logs",
+            "HOME": "/tmp",  # the non-root user has no home directory
+            "DBT_SEND_ANONYMOUS_USAGE_STATS": "False",  # no outbound tracking calls from the pod
         },
         volumes=[TMP_VOLUME],
         volume_mounts=[TMP_MOUNT],

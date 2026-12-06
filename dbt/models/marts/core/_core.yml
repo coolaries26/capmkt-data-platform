@@ -1,0 +1,59 @@
+version: 2
+
+models:
+  - name: fct_daily_prices
+    description: >
+      Daily prices per trade_date, symbol and series, with daily return, intraday range and VWAP.
+      Incremental (delete+insert) with a 7-day lookback.
+    data_tests:
+      - metadata_dq:
+          name: dq_rules_error
+          arguments:
+            dataset: bhavcopy_cm
+            severity_level: error
+      - metadata_dq:
+          name: dq_rules_warn
+          arguments:
+            dataset: bhavcopy_cm
+            severity_level: warn
+          config:
+            severity: warn
+    columns:
+      - name: price_key
+        description: md5 of trade_date, symbol and series.
+        data_tests: [unique, not_null]
+      - name: trade_date
+        data_tests: [not_null]
+      - name: symbol
+        data_tests: [not_null]
+      - name: series
+        data_tests: [not_null]
+      - name: vwap
+        description: total_traded_value divided by total_traded_qty (null when nothing traded).
+      - name: daily_return_pct
+        description: Close versus previous close, in percent.
+
+  - name: dim_security
+    description: One row per symbol and series from the most recent trading day it appeared.
+    columns:
+      - name: security_key
+        data_tests: [unique, not_null]
+      - name: symbol
+        data_tests: [not_null]
+
+unit_tests:
+  - name: fct_daily_prices_metrics
+    description: Return, range and VWAP are computed from the staged prices.
+    model: fct_daily_prices
+    overrides:
+      macros:
+        is_incremental: false      # simulate a full (first) run; required for incremental models
+    given:
+      - input: ref('stg_bhavcopy_cm')
+        rows:
+          - {trade_date: '2026-12-03', symbol: AAA, series: EQ, open_price: 100, high_price: 110, low_price: 95, close_price: 105, prev_close_price: 100, total_traded_qty: 200, total_traded_value: 21000, load_id: 1}
+          - {trade_date: '2026-12-03', symbol: BBB, series: EQ, open_price: 10, high_price: 10, low_price: 10, close_price: 10, prev_close_price: 0, total_traded_qty: 0, total_traded_value: 0, load_id: 1}
+    expect:
+      rows:
+        - {symbol: AAA, daily_return_pct: '5.0000', range_pct: '15.0000', vwap: '105.0000'}
+        - {symbol: BBB, daily_return_pct: null, range_pct: null, vwap: null}

@@ -697,6 +697,9 @@ COPY --from=builder --chown=app:app /app /app
 ENV PATH="/app/.venv/bin:$PATH" \
     PYTHONUNBUFFERED=1 \
     DBT_PROFILES_DIR=/app/dbt
+# data/ is excluded by .dockerignore, so the folder the pipeline writes downloads to must be created here.
+# (COPY --chown fixes the files it copies, not directories that do not exist yet.)
+RUN mkdir -p /app/data/landing && chown -R 10001:10001 /app/data
 USER 10001
 ENTRYPOINT ["python", "-m", "capmkt_data_platform.cli"]
 CMD ["--help"]
@@ -1323,6 +1326,15 @@ kubectl apply -f k8s/base/31-cronjob-ingest.yaml
 kubectl -n capmkt get cronjob                      # shows schedule and timezone
 kubectl -n capmkt create job --from=cronjob/capmkt-ingest manual-1    # trigger without waiting
 kubectl -n capmkt logs job/manual-1
+# to run for a specific date
+helm upgrade --install capmkt charts/capmkt -n capmkt --set image.tag=0.2.0 -f values-local.yaml --set ingest.date=2026-12-05
+# to run for specific range backfill
+helm upgrade --install capmkt charts/capmkt -n capmkt --set image.tag=0.2.0 -f values-local.yaml \
+  --set backfill.enabled=true --set backfill.start=2026-11-30 --set backfill.end=2026-12-04
+kubectl -m capmke get jobs
+kubectl -n capmkt create job --from=cronjob/capmkt-ingest manual-holiday
+kubectl -n capmkt logs -f job/manual-holiday
+kubectl -n capmkt get job manual-holiday          # expect Complete 1/1, not Failed
 ```
 
 Write a sentence for each field: `concurrencyPolicy`, `startingDeadlineSeconds`, `backoffLimit`,
@@ -1352,7 +1364,18 @@ Write a sentence for each field: `concurrencyPolicy`, `startingDeadlineSeconds`,
 (dbt writes logs and artifacts, and the root filesystem is read-only). Run it and read the logs.
 Once Phase 2 models exist, switch the args to `["build", "--project-dir", "dbt"]`.
 
-**2. Streamlit Deployment and Service**, `k8s/base/40-streamlit.yaml`:
+**2. Streamlit Deployment and Service**, `k8s/base/40-streamlit.yaml`.
+
+You are **not** writing a new dashboard. `dashboards/streamlit_app.py` (L5) is the source code, and it is already baked into the
+`capmkt` image. In L5 you ran that image under Docker Compose; here you run the **same image** a second way, as a Kubernetes Deployment
+inside the kind cluster. The manifest only says which image to run, which command to start, which ports and probes to use,
+and where the database settings come from. Two things to keep in mind:
+
+- **Two separate copies run side by side:** the compose one (`localhost:8501`, compose Postgres) and the Kubernetes one (its own
+  Postgres StatefulSet in the `capmkt` namespace). They do not share data, so the Kubernetes dashboard stays empty until you run the
+  `load-sample` Job there (L8). Use a different local port for it (8502 below), or stop the compose one with `docker compose stop streamlit`.
+- **The image must be in the cluster:** `kind load docker-image capmkt:0.1.0 --name capmkt` (L8). Rebuild, bump the tag and reload
+  whenever `streamlit_app.py` changes, because the cluster runs the image, not your working folder.
 
 ```yaml
 apiVersion: apps/v1
@@ -1411,7 +1434,7 @@ spec:
 
 ```bash
 kubectl apply -f k8s/base/40-streamlit.yaml
-kubectl -n capmkt port-forward svc/streamlit 8501:80       # http://localhost:8501
+kubectl -n capmkt port-forward svc/streamlit 8502:80       # http://localhost:8502 (8501 stays with the compose copy)
 ```
 
 (Streamlit writes small files under the home directory. If it complains about a read-only
@@ -1529,18 +1552,240 @@ spec:
 {{- end }}
 ```
 
-Convert the rest yourself: `configmap.yaml` (from `config:`), `postgres.yaml`
-(wrapped in `{{- if .Values.postgres.enabled }}`), `streamlit.yaml`. Keep the Service named
-`postgres` so `PGHOST` still resolves. Create the Secret and init ConfigMap exactly as in L7,
-since they are deliberately outside the chart.
+**Yes: create three more template files, in the chart folder, not under `k8s/`.** The chart lives at the repo root, and its files go here:
+
+```
+charts/capmkt/
+├── Chart.yaml
+├── values.yaml
+└── templates/
+    ├── cronjob-ingest.yaml     # shown above
+    ├── configmap.yaml          # new
+    ├── postgres.yaml           # new
+    └── streamlit.yaml          # new
+```
+
+`k8s/base/` stays as it is: it is the "raw manifests" version you built in L7 to L9. The chart is the **same
+resources written as templates**, so one `helm install` replaces many `kubectl apply` commands and values such as the image tag, schedule and storage size
+become settings. Copy a raw manifest, then replace the hard-coded values with `{{ .Values... }}`. To save you the typing, here are the three files.
+
+`templates/configmap.yaml` (turns `config:` in `values.yaml` into environment variables; the name must match what the CronJob references):
+
+```yaml
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Release.Name }}-config
+  namespace: {{ .Release.Namespace }}
+data:
+  {{- range $key, $value := .Values.config }}
+  {{ $key }}: {{ $value | quote }}
+  {{- end }}
+```
+
+`templates/postgres.yaml` (the Service is deliberately named `postgres`, not prefixed with the release name, so `PGHOST: postgres` still resolves):
+
+```yaml
+{{- if .Values.postgres.enabled }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres-headless
+  namespace: {{ .Release.Namespace }}
+spec:
+  clusterIP: None
+  selector:
+    app: postgres
+  ports:
+    - name: pg
+      port: 5432
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres
+  namespace: {{ .Release.Namespace }}
+spec:
+  selector:
+    app: postgres
+  ports:
+    - name: pg
+      port: 5432
+      targetPort: pg
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: postgres
+  namespace: {{ .Release.Namespace }}
+spec:
+  serviceName: postgres-headless
+  replicas: 1
+  selector:
+    matchLabels:
+      app: postgres
+  template:
+    metadata:
+      labels:
+        app: postgres
+    spec:
+      containers:
+        - name: postgres
+          image: postgres:16
+          ports:
+            - name: pg
+              containerPort: 5432
+          env:
+            - name: POSTGRES_USER
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.existingSecret }}
+                  key: PGUSER
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.existingSecret }}
+                  key: PGPASSWORD
+            - name: POSTGRES_DB
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.existingSecret }}
+                  key: PGDATABASE
+            - name: PGDATA
+              value: /var/lib/postgresql/data/pgdata
+          readinessProbe:
+            exec:
+              command: ["sh", "-c", "pg_isready -U $POSTGRES_USER -d $POSTGRES_DB"]
+            initialDelaySeconds: 5
+            periodSeconds: 5
+          livenessProbe:
+            exec:
+              command: ["sh", "-c", "pg_isready -U $POSTGRES_USER -d $POSTGRES_DB"]
+            initialDelaySeconds: 30
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              memory: 512Mi
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql/data
+            - name: initdb
+              mountPath: /docker-entrypoint-initdb.d
+              readOnly: true
+      volumes:
+        - name: initdb
+          configMap:
+            name: postgres-initdb
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: {{ .Values.postgres.storage }}
+{{- end }}
+```
+
+`templates/streamlit.yaml`:
+
+```yaml
+{{- if .Values.streamlit.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}-streamlit
+  namespace: {{ .Release.Namespace }}
+spec:
+  replicas: {{ .Values.streamlit.replicas }}
+  selector:
+    matchLabels:
+      app: streamlit
+  template:
+    metadata:
+      labels:
+        app: streamlit
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+      containers:
+        - name: streamlit
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["streamlit"]
+          args: ["run", "dashboards/streamlit_app.py", "--server.port=8501", "--server.address=0.0.0.0", "--server.headless=true"]
+          ports:
+            - name: http
+              containerPort: 8501
+          envFrom:
+            - configMapRef:
+                name: {{ .Release.Name }}-config
+            - secretRef:
+                name: {{ .Values.existingSecret }}
+          readinessProbe:
+            httpGet:
+              path: /_stcore/health
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /_stcore/health
+              port: http
+            initialDelaySeconds: 20
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              memory: 512Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Release.Name }}-streamlit
+  namespace: {{ .Release.Namespace }}
+spec:
+  selector:
+    app: streamlit
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+{{- end }}
+```
+
+The **Secret** (`capmkt-db`) and the **init ConfigMap** (`postgres-initdb`) are deliberately *not* chart templates: the Secret must never be stored in
+git or in `values.yaml`, and the DDL ConfigMap is generated from the files in `docker/initdb/`. Create both exactly as in L7 before `helm install`. Check the chart with
+`helm lint charts/capmkt` and `helm template capmkt charts/capmkt -n capmkt | less`.
 
 **2. Deploy from scratch and exercise the lifecycle:**
 
 ```bash
 helm lint charts/capmkt
 helm template capmkt charts/capmkt -n capmkt | kubectl apply --dry-run=client -f -
-kubectl delete namespace capmkt                    # remove the raw-manifest version
-kubectl create namespace capmkt                    # then recreate Secret + init ConfigMap (L7 step 2)
+kubectl delete namespace capmkt                    # remove the raw-manifest version (this deletes the Secret and ConfigMap too!)
+kubectl create namespace capmkt
+
+# Recreate the two objects that live OUTSIDE the chart. Skipping this leaves pods stuck (see Appendix B).
+cd /home/alsriva/projects/capmkt_data_platform
+set -a; source <(sed 's/\r$//' .env); set +a
+kubectl -n capmkt create secret generic capmkt-db \
+  --from-literal=PGUSER="$PGUSER" --from-literal=PGPASSWORD="$PGPASSWORD" --from-literal=PGDATABASE="$PGDATABASE" \
+  --dry-run=client -o yaml | kubectl apply -f -
+kubectl -n capmkt create configmap postgres-initdb --from-file=docker/initdb/ \
+  --dry-run=client -o yaml | kubectl apply -f -
+kubectl -n capmkt get secret capmkt-db configmap/postgres-initdb      # both must exist before the next line
+
 helm install capmkt charts/capmkt -n capmkt
 helm list -n capmkt
 docker build -t capmkt:0.1.1 . && kind load docker-image capmkt:0.1.1 --name capmkt
@@ -1624,6 +1869,11 @@ Running but not Ready = failing readiness probe.
 | `dbt` fails writing logs in a pod | Read-only root filesystem: point `DBT_LOG_PATH` and `DBT_TARGET_PATH` at an emptyDir |
 | `airflow db migrate`: `server closed the connection unexpectedly` on port 5433 or 5432 | Airflow's URL port differs from the published Docker port, or another process owns the port: use the 4-step diagnosis in L0.8 and keep `PG_HOST_PORT` as the single source of truth |
 | `airflow db migrate`: `No module named 'asyncpg'` | Airflow installed without the Postgres extra: `uv pip install "apache-airflow[postgres]==<version>" --constraint <constraints URL>` (see L0.8) |
+| `Permission denied` or `FileNotFoundError` for `/app/data` or `/app/data/landing` when ingesting in a container | The image runs as UID 10001 and `/app` is owned by root, and `data/` is not copied (`.dockerignore`). Add `RUN mkdir -p /app/data/landing && chown -R 10001:10001 /app/data` before `USER 10001` in the Dockerfile and rebuild (L3) |
+| `CERTIFICATE_VERIFY_FAILED ... self-signed certificate` for a public site, **only inside pods** (Docker and the WSL host work) | Pods use `ndots:5`, so `site.example.com` is first tried as `site.example.com.<search-domain>`. If your network adds a search domain (see `search ...` in the pod's `/etc/resolv.conf`) with a wildcard DNS record, the lookup is answered by the wrong host, which serves its own certificate. Compare `getaddrinfo('host')` with `getaddrinfo('host.')` in a pod. Fix: `dnsConfig: options: [{name: ndots, value: "1"}]` on the pod (chart value `dns.ndots: "1"`, Airflow `dns_config=`). Do not disable certificate verification, and do not add a root CA to work around it |
+| `dbt build` fails **only in a pod** with a bare `Encountered an error: list index out of range` right after `Found N models...` | Not reproducible on the host. Passing `DBT_SEND_ANONYMOUS_USAGE_STATS=False` and `HOME=/tmp` made it go away (dbt's usage tracking makes outbound calls, and a non-root user has no home directory). Set both in the image/chart/DAG, and use `dbt --debug` to see the real traceback of any dbt error |
+| `kubectl` errors mention `localhost:8080` (`i/o timeout` or `connection refused`) | kubectl found no usable cluster in its kubeconfig and fell back to its built-in default. Typical causes: the kind containers are stopped after a WSL or Docker restart (`docker start $(docker ps -a --filter name=capmkt- -q)`), the cluster was deleted (`make kind-up`), or the kubeconfig lost the entry (`kind export kubeconfig --name capmkt`). Check `kubectl config get-contexts` and `kind get clusters` |
+| Pods stuck for hours: `postgres-0` in `ContainerCreating`, app pod in `CreateContainerConfigError` | A Secret or ConfigMap they reference does not exist (typically after `kubectl delete namespace capmkt`, which removes them). `kubectl -n capmkt describe pod <pod>` shows `secret "capmkt-db" not found` or `configmap "postgres-initdb" not found` in Events. Recreate both (L10 deploy block), then `kubectl -n capmkt delete pod postgres-0` and `kubectl -n capmkt rollout restart deployment/capmkt-streamlit` |
 | Helm `invalid ownership metadata` on install | A resource with the same name exists from raw manifests: delete the namespace first |
 
 ---

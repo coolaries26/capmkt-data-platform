@@ -3,8 +3,8 @@ IMAGE_TAG   ?= 0.2.0
 KIND_CONFIG ?= kind-config.yaml
 
 .PHONY: db-up db-down db-reset db-restart psql build health test lint \
-        kind-up kind-down kind-load helm-up helm-down ov-build ov-run
-
+        kind-up kind-down kind-load helm-up helm-down ov-build ov-run psql-k8s pf-k8s
+#WSL postgres: docker compose up -d postgres
 db-up:
 	docker compose up -d postgres
 
@@ -20,6 +20,14 @@ db-restart:
 psql:
 	docker compose exec -it postgres sh -c 'psql -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"'
 
+# The Postgres INSIDE the kind cluster (the compose one is `make psql`)
+psql-k8s:
+	kubectl -n capmkt exec -it postgres-0 -- sh -c 'psql -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"'
+
+# Reach the cluster Postgres from Windows tools such as DBeaver: connect to localhost:5434. Keep this running.
+pf-k8s:
+	kubectl -n capmkt port-forward --address 127.0.0.1 svc/postgres 5434:5432
+
 build:
 	docker build -t capmkt:dev -t capmkt:$(IMAGE_TAG) .
 
@@ -31,6 +39,16 @@ test:
 
 lint:
 	uv run ruff check . && uv run ruff format --check .
+
+# --- dbt ---
+# Regenerate the metadata seeds from config/datasets.yml (commit the CSVs)
+seeds:
+	uv run python scripts/sync_metadata_to_seeds.py
+
+# Run dbt on your machine against the COMPOSE Postgres (published host port). The cluster uses a Job instead.
+dbt-local: seeds
+	set -a; source <(sed 's/\r$$//' .env); set +a; \
+	PGHOST=127.0.0.1 PGPORT=$${PG_HOST_PORT:-5432} uv run dbt build --project-dir dbt --profiles-dir dbt
 
 kind-up:
 	kind create cluster --name capmkt --config $(KIND_CONFIG)

@@ -1,0 +1,6 @@
+dataset,rule_name,rule_expr,severity
+bhavcopy_cm,high_ge_low,high_price >= low_price,error
+bhavcopy_cm,close_within_range,close_price between low_price and high_price,error
+bhavcopy_cm,positive_close,close_price > 0,error
+bhavcopy_cm,non_negative_qty,total_traded_qty >= 0,error
+bhavcopy_cm,isin_format,isin is null or isin ~ '^[A-Z]{2}[A-Z0-9]{9}[0-9]$',warn
