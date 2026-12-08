@@ -45,6 +45,7 @@ backfill:
 dbt:
   enabled: false
   command: debug
+  debug: false                # true adds `dbt --debug`, which prints the full traceback of any error
   deadlineSeconds: 1800
   resources:
     requests: {cpu: 100m, memory: 256Mi}

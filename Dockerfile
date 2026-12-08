@@ -10,12 +10,12 @@ WORKDIR /app
 RUN --mount=type=cache,target=/root/.cache/uv \
     --mount=type=bind,source=uv.lock,target=uv.lock \
     --mount=type=bind,source=pyproject.toml,target=pyproject.toml \
-    uv sync --locked --no-install-project --no-dev
+    uv sync --locked --no-install-project --no-dev --group dashboard
 
 # Project layer: rebuilt on every source change
 COPY . /app
 RUN --mount=type=cache,target=/root/.cache/uv \
-    uv sync --locked --no-dev
+    uv sync --locked --no-dev --group dashboard
 
 
 FROM python:3.11-slim-bookworm AS runtime
@@ -25,7 +25,9 @@ WORKDIR /app
 COPY --from=builder --chown=app:app /app /app
 ENV PATH="/app/.venv/bin:$PATH" \
     PYTHONUNBUFFERED=1 \
-    DBT_PROFILES_DIR=/app/dbt
+    DBT_PROFILES_DIR=/app/dbt \
+    HOME=/tmp \
+    DBT_SEND_ANONYMOUS_USAGE_STATS=False
 RUN mkdir -p /app/data/landing && chown -R 10001:10001 /app/data
 USER 10001
 ENTRYPOINT ["python", "-m", "capmkt_data_platform.cli"]

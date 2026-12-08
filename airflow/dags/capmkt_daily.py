@@ -26,7 +26,7 @@ KUBE_CONFIG = "/home/alsriva/.kube/config"  # Airflow runs in WSL, outside the c
 KUBE_CONTEXT = "kind-capmkt"
 
 # Change the tag without editing this file: Admin > Variables > capmkt_image
-IMAGE = "{{ var.value.get('capmkt_image', 'capmkt:0.2.0') }}"
+IMAGE = "{{ var.value.get('capmkt_image', 'capmkt:0.2.2') }}"
 
 # Verify once with `airflow dags test capmkt_daily <date>` that this renders the date you expect.
 RUN_DATE = "{{ ds }}"

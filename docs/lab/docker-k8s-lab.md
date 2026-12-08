@@ -297,6 +297,45 @@ source ~/airflow/.venv/bin/activate && source ~/airflow/env.sh
 airflow db migrate
 airflow standalone                    # UI on http://localhost:8080; the admin password is printed once
 ```
+## 2. The Airflow image variable: set once, then automatic
+
+The variable is stored in Airflow's database and persists, so you don't set it before each `dags test`. It only needs to change when you deploy a new image tag. `make release TAG=0.2.3` now builds, deploys and updates the variable in one go. To set it by hand: `make airflow-image IMAGE_TAG=0.2.2`.
+
+## 3. Airflow web UI
+
+```bash
+make airflow-up          # start in the background
+make airflow-password    # shows the generated admin login
+make airflow-status
+make airflow-logs        # follow the log
+make airflow-down
+```
+
+Open **http://localhost:8080** in your Windows browser. The first start takes about a minute, and the user is usually `admin`. I can't confirm exactly where Airflow 3 prints the password. The `password` command greps the log and lists any password files under `~/airflow`.
+
+In the UI:
+1. Find `capmkt_daily`. New DAGs start **paused**, so flip the toggle on.
+2. Press the ▶ **Trigger** button to run it now.
+3. Open the Grid or Graph view, and click a task, then **Logs**, to see the pod's output.
+4. The schedule (`30 19 * * 1-5`, India time) and the next run time are shown on the DAG page.
+
+The command-line equivalents are `airflow dags unpause capmkt_daily` and `airflow dags trigger capmkt_daily`.
+
+**Things to know:**
+- **When it runs:** scheduled runs only happen while `make airflow-up` is running and WSL is up.
+- **No double runs:** once Airflow owns the schedule, turn off the Kubernetes CronJob with `--set ingest.enabled=false`.
+- **Date edge case:** the DAG uses `{{ ds }}`, a UTC date. A manual trigger between midnight and about 05:30 India time can therefore pick the previous day. For that window, trigger with an explicit date, or tell me and I'll add a date parameter.
+
+## Setup
+
+```bash
+# from the repo root
+check portforward for db is setup by `ls -l scripts/portforward.sh        # and entries for the same in Makefile into the repo root`
+make pf-start && make airflow-up
+make airflow-image IMAGE_TAG=<the tag deployed in the cluster>
+```
+
+The Makefile calls the scripts through `bash`, so no need to set an executable bit. Then open the UI and trigger the DAG. If the first run fails, the task log in the UI shows why.
 
 **If `airflow db migrate` reports `server closed the connection unexpectedly` or `connection refused`**, run these
 in order. A `psql` inside the container does not prove this path: it uses the container's Unix socket, not TCP from WSL.
@@ -570,7 +609,6 @@ and explain the difference between `down` and `down -v`.
 
 ```python
 """Minimal CLI used by the container lab."""
-
 import os
 from datetime import date
 
@@ -983,8 +1021,30 @@ rm -rf /tmp/ci-check && git clone --branch <your-branch> https://github.com/cool
 **Break it:** set `mem_limit: 50m`, recreate the service, and watch it die.
 `docker inspect capmkt-streamlit-1 --format '{{.State.OOMKilled}}'` prints `true`. Restore 512m.
 
-**Deliverable:** dashboard, compose service, Trivy notes, green CI run, tag `v0.1.0`.
-**Interview check:** Why pin base images and tag by version or SHA? What does an image scan tell you and not tell you?
+## helper scripts to do port forward for postgresql and streamlit
+
+### 1. Port-forwards: start automatically and reconnect
+
+`kubectl port-forward` stops when its pod restarts, so a one-off command isn't enough. `scripts/portforward.sh` runs both forwards in a background loop that reconnects whenever a pod restarts, and keeps retrying until the cluster is up.
+
+| Service | Local address |
+| ------- | ------------- |
+| Postgres (DBeaver, psql) | `localhost:5434` |
+| Streamlit (browser) | `http://localhost:8502` |
+
+```bash
+make pf-start      # start both (safe to repeat)
+make pf-status     # shows "CONNECTED" when a forward works
+make pf-stop
+```
+
+`make helm-up` (and so `make release`) now starts them automatically at the end. Logs are in `~/.local/state/capmkt-pf/`.
+
+To come it up when open any WSL terminal, add this line to `~/.bashrc`. Starting is idempotent, so it won't create duplicates:
+
+```bash
+bash ~/projects/capmkt-data-platform/scripts/portforward.sh start >/dev/null 2>&1
+```
 
 **Week 1 checkpoint (Fri 27 Nov is on the Kubernetes side; take 15 minutes now):** with only
 `make db-up && docker compose run --rm app load-sample && docker compose up -d streamlit`,
@@ -2137,3 +2197,147 @@ including "the CPU was faster", is more credible in an interview than a claim th
 - **The GPU request as a documented design note.** On a real cluster, a pod asks for a GPU through a device-plugin resource
   (for example `gpu.intel.com/i915: 1` with the Intel GPU device plugin, or `nvidia.com/gpu: 1` with NVIDIA's). Write that as a short section in
   `docs/architecture.md` and say plainly that you did not run it on kind, which is the honest and interview-safe way to present it.
+## Appendix E: Install headlamp for managing deployment from web gui
+
+### create ./headlamp.yaml with capmkt and Hardcoded Integer Port 30080
+
+Create `./headlamp.yaml` with this exact YAML (make sure capmkt exists first via kubectl create namespace capmkt --dry-run=client -o yaml | kubectl apply -f -):
+```yaml
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: headlamp-admin
+  namespace: capmkt
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: headlamp-admin
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: cluster-admin
+subjects:
+  - kind: ServiceAccount
+    name: headlamp-admin
+    namespace: capmkt
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: headlamp
+  namespace: capmkt
+  labels:
+    k8s-app: headlamp
+spec:
+  type: NodePort
+  ports:
+    - port: 80
+      targetPort: 4466
+      nodePort: 30080
+  selector:
+    k8s-app: headlamp
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: headlamp
+  namespace: capmkt
+  labels:
+    k8s-app: headlamp
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      k8s-app: headlamp
+  template:
+    metadata:
+      labels:
+        k8s-app: headlamp
+    spec:
+      serviceAccountName: headlamp-admin
+      containers:
+        - name: headlamp
+          image: ghcr.io/headlamp-k8s/headlamp:latest
+          args:
+            - "-in-cluster"
+            - "-plugins-dir=/headlamp/plugins"
+          ports:
+            - containerPort: 4466
+          livenessProbe:
+            httpGet:
+              path: /
+              port: 4466
+            initialDelaySeconds: 30
+            timeoutSeconds: 30
+          readinessProbe:
+            httpGet:
+              path: /
+              port: 4466
+            initialDelaySeconds: 30
+            timeoutSeconds: 30
+```
+
+### Update Makefile
+
+Point `HEADLAMP_NS` to capmkt and update headlamp-url to use port 30080 (instead of :80):
+```makefile
+HEADLAMP_NS ?= capmkt
+HEADLAMP_PORT ?= 30080
+HEADLAMP_MANIFEST ?= ./headlamp.yaml
+
+.PHONY: headlamp-install headlamp-url headlamp-token headlamp-stop headlamp-start headlamp-delete
+
+## Deploy Headlamp into capmkt namespace and expose via NodePort
+headlamp-install:
+	kubectl create namespace $(HEADLAMP_NS) --dry-run=client -o yaml | kubectl apply -f -
+	kubectl apply -f $(HEADLAMP_MANIFEST)
+	kubectl rollout status deployment/headlamp -n $(HEADLAMP_NS)
+	@$(MAKE) headlamp-url
+	@$(MAKE) headlamp-token
+
+## Print the persistent Headlamp access URL
+headlamp-url:
+	@echo "Headlamp URL: http://$$(hostname -I | awk '{print $$1}'):$(HEADLAMP_PORT)"
+
+## Generate a login token
+headlamp-token:
+	@echo "Headlamp Login Token:"
+	@kubectl create token headlamp-admin -n $(HEADLAMP_NS)
+
+## Pause Headlamp (stops the pod, keeps config & NodePort)
+headlamp-stop:
+	kubectl scale deployment headlamp -n $(HEADLAMP_NS) --replicas=0
+
+## Resume paused Headlamp pod
+headlamp-start:
+	kubectl scale deployment headlamp -n $(HEADLAMP_NS) --replicas=1
+	kubectl rollout status deployment/headlamp -n $(HEADLAMP_NS)
+	@$(MAKE) headlamp-url
+
+## Completely remove Headlamp and RBAC resources
+headlamp-delete:
+	kubectl delete -f $(HEADLAMP_MANIFEST) --ignore-not-found
+```
+
+Summary of Ports
+
+- Container port: 4466 (internal to the pod)
+- Service ClusterIP port: 80 (forwards to 4466)
+- NodePort (persistent browser port): 30080 (forwards to 80 -> 4466)
+Once make headlamp-install completes, open http://<WSL-IP>:30080 directly in your Windows browser—no kubectl port-forward needed.
+If you want to restrict Headlamp so it only has permissions inside capmkt (instead of full cluster-admin across all namespaces), let me know and I can swap the ClusterRoleBinding for a namespace-scoped RoleBinding.
+
+How to Clean Up kube-system and Move Everything to capmkt
+
+
+### Clean up the old resources in kube-system
+
+Remove both the leftover my-headlamp release and the partial headlamp resources from kube-system:
+```bash
+helm uninstall my-headlamp -n kube-system 2>/dev/null || true
+kubectl delete deployment headlamp -n kube-system --ignore-not-found
+kubectl delete svc headlamp my-headlamp -n kube-system --ignore-not-found
+kubectl delete serviceaccount headlamp-admin -n kube-system --ignore-not-found
+kubectl delete clusterrolebinding headlamp-admin --ignore-not-found
+```
