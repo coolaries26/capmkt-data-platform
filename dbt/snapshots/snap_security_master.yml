@@ -1,0 +1,14 @@
+snapshots:
+  - name: snap_security_master
+    description: >
+      SCD Type 2 history of each security's descriptive attributes. A new row (and a closed old row)
+      appears when the instrument name, ISIN or instrument type changes. dbt_valid_from and
+      dbt_valid_to are the times dbt OBSERVED the change, not the exchange's effective dates.
+    relation: ref('int_security_latest')
+    config:
+      schema: snapshots
+      unique_key: security_key
+      strategy: check
+      # symbol and series are part of security_key, so they can never change for a given key.
+      # The attributes that really change over a security's life are the name, the ISIN and the type.
+      check_cols: [instrument_name, isin, instrument_type]

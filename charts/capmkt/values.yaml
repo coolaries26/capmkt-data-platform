@@ -46,6 +46,7 @@ dbt:
   enabled: false
   command: debug
   debug: false                # true adds `dbt --debug`, which prints the full traceback of any error
+  extraArgs: []               # appended after --project-dir, e.g. ["--full-refresh", "--select", "fct_daily_prices"]
   deadlineSeconds: 1800
   resources:
     requests: {cpu: 100m, memory: 256Mi}

@@ -1,0 +1,3 @@
+{
+    "dbt.dbtPythonPathOverride": "/home/alsriva/projects/capmkt-data-platform/.venv/bin/python3"
+}

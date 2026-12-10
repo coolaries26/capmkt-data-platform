@@ -1,12 +1,21 @@
 {#-
   Daily prices, one row per trade_date, symbol and series.
 
-  Incremental with delete+insert on price_key. Each run reprocesses the last `lookback_days`
-  (default 7) so that late or re-loaded files replace what is already here. Older corrections
-  need a full refresh:  dbt build --full-refresh --select fct_daily_prices
+  Incremental (delete+insert on price_key) with a watermark on LOAD time, not on trade date:
+  every run picks up the rows loaded since the newest row already here (minus a safety window of
+  `reload_window_hours`, default 24, for loads that commit out of order). This means:
+    - a new day is picked up                                   (loaded just now)
+    - a corrected reload of any old date is picked up          (its rows get a new loaded_at)
+    - a historical BACKFILL of any date range is picked up     (loaded after the last dbt run)
+  Reprocessing is harmless because delete+insert replaces rows by key.
 
-  Known limit: a symbol that disappears from a re-loaded date is not deleted here (delete+insert
-  only replaces keys that are present). A full refresh clears it.
+  A trade_date watermark (the first version of this model) silently ignores a backfill, because the
+  backfilled dates are far behind the newest date.
+
+  Known limits:
+    - a symbol that disappears from a re-loaded date is not deleted here; a full refresh clears it:
+        dbt build --full-refresh --select fct_daily_prices
+    - run a full refresh once after changing the logic of this model.
 -#}
 
 {{
@@ -22,8 +31,9 @@ with src as (
 
     select * from {{ ref('stg_bhavcopy_cm') }}
     {% if is_incremental() %}
-    where trade_date >= (
-        select coalesce(max(trade_date), date '1900-01-01') - {{ var('lookback_days', 7) }}
+    where loaded_at > (
+        select coalesce(max(loaded_at), timestamptz '1900-01-01')
+               - interval '{{ var("reload_window_hours", 24) }} hours'
         from {{ this }}
     )
     {% endif %}

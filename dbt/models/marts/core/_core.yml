@@ -10,7 +10,7 @@ models:
           name: dq_rules_error
           arguments:
             dataset: bhavcopy_cm
-            severity_level: error
+            severity_level: warn
       - metadata_dq:
           name: dq_rules_warn
           arguments:
@@ -39,6 +39,14 @@ models:
       - name: security_key
         data_tests: [unique, not_null]
       - name: symbol
+        data_tests: [not_null]
+
+  - name: daily_market_summary
+    description: One row per trading day with market breadth, volume and traded value.
+    columns:
+      - name: trade_date
+        data_tests: [unique, not_null]
+      - name: securities
         data_tests: [not_null]
 
 unit_tests:

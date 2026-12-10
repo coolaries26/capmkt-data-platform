@@ -1,3 +1,10 @@
+"""capmkt dashboard: ingestion health, market summary, and security history.
+
+Reads the tables dbt builds (monitoring.ingestion_health, core.daily_market_summary, core.dim_security,
+core.fct_daily_prices, snapshots.snap_security_master). Before the first `dbt build` those do not exist, so
+every query is wrapped and shows a hint instead of a stack trace.
+"""
+
 import os
 
 import pandas as pd
@@ -8,30 +15,115 @@ st.set_page_config(page_title="capmkt", layout="wide")
 st.title("Capital Markets Data Platform")
 
 
-@st.cache_data(ttl=30)
-def query(sql: str) -> pd.DataFrame:
-    dsn = (
+def _dsn() -> str:
+    return (
         f"host={os.environ.get('PGHOST', 'localhost')} port={os.environ.get('PGPORT', '5432')} "
         f"dbname={os.environ['PGDATABASE']} user={os.environ['PGUSER']} password={os.environ['PGPASSWORD']}"
     )
-    with psycopg.connect(dsn, connect_timeout=5) as conn, conn.cursor() as cur:
-        cur.execute(sql)
-        cols = [d.name for d in cur.description]
-        return pd.DataFrame(cur.fetchall(), columns=cols)
 
 
-st.subheader("Ingestion log")
-st.dataframe(
-    query(
-        "select load_id, dataset, trade_date, status, rows_loaded, finished_at "
-        "from audit.ingestion_log order by load_id desc limit 20"
-    )
-)
-st.subheader("Rows per trade date")
-st.bar_chart(
-    query(
-        "select trade_date, count(*) as rows from raw.bhavcopy_cm group by 1 order by 1"
-    ),
-    x="trade_date",
-    y="rows",
-)
+@st.cache_data(ttl=30)
+def query(sql: str, params: tuple | None = None) -> pd.DataFrame:
+    with psycopg.connect(_dsn(), connect_timeout=5) as conn, conn.cursor() as cur:
+        cur.execute(sql, params)
+        columns = [d.name for d in cur.description]
+        return pd.DataFrame(cur.fetchall(), columns=columns)
+
+
+def safe_query(sql: str, params: tuple | None = None, hint: str = "Run `dbt build` first.") -> pd.DataFrame:
+    try:
+        return query(sql, params)
+    except psycopg.Error as exc:
+        st.info(f"Not available yet. {hint}")
+        st.caption(str(exc).strip().splitlines()[0])
+        return pd.DataFrame()
+
+
+tab_health, tab_market, tab_security = st.tabs(["Ingestion health", "Market summary", "Securities"])
+
+# ---------------------------------------------------------------- ingestion health
+with tab_health:
+    health = safe_query("select * from monitoring.ingestion_health order by trade_date desc")
+    if not health.empty:
+        counts = health["health_status"].value_counts()
+        out_of_sync = int(health["fct_in_sync"].eq(False).sum())
+        c1, c2, c3, c4, c5 = st.columns(5)
+        c1.metric("Loaded days", int(counts.get("LOADED", 0)))
+        c2.metric("Holidays / no file", int(counts.get("NO_FILE", 0)))
+        c3.metric("Missing weekdays", int(counts.get("MISSING", 0)))
+        c4.metric("Failed days", int(counts.get("FAILED", 0)))
+        c5.metric("Fact table out of sync", out_of_sync)
+
+        problems = health[
+            health["health_status"].isin(["MISSING", "FAILED", "IN_PROGRESS"]) | health["fct_in_sync"].eq(False)
+        ]
+        if problems.empty:
+            st.success("No gaps, failures or out-of-sync days.")
+        else:
+            st.warning(f"{len(problems)} day(s) need attention")
+            st.dataframe(problems)
+
+        loaded = health[health["health_status"] == "LOADED"].sort_values("trade_date")
+        if not loaded.empty:
+            st.subheader("Rows loaded per day")
+            st.bar_chart(loaded.set_index("trade_date")["rows_loaded"])
+        with st.expander("All days"):
+            st.dataframe(health)
+
+    with st.expander("Latest load attempts (audit.ingestion_log)"):
+        log = safe_query(
+            "select load_id, dataset, trade_date, status, rows_loaded, started_at, finished_at "
+            "from audit.ingestion_log order by load_id desc limit 25",
+            hint="The database is not reachable.",
+        )
+        if not log.empty:
+            st.dataframe(log)
+
+# ---------------------------------------------------------------- market summary
+with tab_market:
+    summary = safe_query("select * from core.daily_market_summary order by trade_date")
+    if not summary.empty:
+        latest = summary.iloc[-1]
+        m1, m2, m3, m4 = st.columns(4)
+        m1.metric("Latest day", str(latest["trade_date"]))
+        m2.metric("Securities traded", int(latest["securities"]))
+        m3.metric("Advancers / decliners", f"{int(latest['advancers'])} / {int(latest['decliners'])}")
+        m4.metric("Traded value", f"{float(latest['total_traded_value'] or 0):,.0f}")
+
+        st.subheader("Traded value")
+        st.line_chart(summary.set_index("trade_date")["total_traded_value"].astype(float))
+        st.subheader("Market breadth")
+        st.bar_chart(summary.set_index("trade_date")[["advancers", "decliners", "unchanged"]])
+        with st.expander("Table"):
+            st.dataframe(summary.sort_values("trade_date", ascending=False))
+
+# ---------------------------------------------------------------- securities
+with tab_security:
+    securities = safe_query("select symbol, series, instrument_name from core.dim_security order by symbol, series")
+    if not securities.empty:
+        labels = [f"{r.symbol} ({r.series})" for r in securities.itertuples()]
+        choice = st.selectbox("Security", labels)
+        symbol, series = securities.iloc[labels.index(choice)][["symbol", "series"]]
+
+        prices = safe_query(
+            "select trade_date, close_price, vwap, daily_return_pct from core.fct_daily_prices "
+            "where symbol = %s and series = %s order by trade_date",
+            (symbol, series),
+        )
+        if not prices.empty:
+            st.subheader("Close price and VWAP")
+            st.line_chart(prices.set_index("trade_date")[["close_price", "vwap"]].astype(float))
+            with st.expander("Daily prices"):
+                st.dataframe(prices.sort_values("trade_date", ascending=False))
+
+        history = safe_query(
+            "select instrument_name, isin, instrument_type, dbt_valid_from, dbt_valid_to "
+            "from snapshots.snap_security_master where security_key = md5(%s || '|' || %s) "
+            "order by dbt_valid_from",
+            (symbol, series),
+            hint="Run `dbt build` (it also runs the snapshot).",
+        )
+        if not history.empty:
+            st.subheader("Attribute history (SCD2)")
+            st.caption("Valid-from/to are when the platform observed each version, not the exchange's effective dates.")
+            st.dataframe(history)
