@@ -1,26 +1,33 @@
 {#-
-  One row per symbol and series, taken from the most recent trading day it appeared.
-  A simple version for now; history of changes (renames, ISIN changes) arrives with the
-  SCD2 snapshot in Phase 6.
+  Current view of each security (one row per symbol and series): latest attributes from
+  int_security_latest plus when it was first and last traded.
+  For the HISTORY of changes (renames, ISIN changes) see the snapshot snap_security_master.
 -#}
 
 {{ config(materialized='table') }}
 
-with latest as (
+with seen as (
 
-    select distinct on (symbol, series)
+    select
         symbol,
         series,
-        isin,
-        instrument_name,
-        instrument_type,
-        trade_date as last_seen_date
+        min(trade_date) as first_seen_date,
+        max(trade_date) as last_seen_date
     from {{ ref('stg_bhavcopy_cm') }}
-    order by symbol, series, trade_date desc
+    group by symbol, series
 
 )
 
 select
-    md5(symbol || '|' || series) as security_key,
-    *
-from latest
+    i.security_key,
+    i.symbol,
+    i.series,
+    i.isin,
+    i.instrument_name,
+    i.instrument_type,
+    s.first_seen_date,
+    s.last_seen_date
+from {{ ref('int_security_latest') }} i
+join seen s
+  on s.symbol = i.symbol
+ and s.series = i.series

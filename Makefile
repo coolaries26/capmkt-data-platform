@@ -1,5 +1,5 @@
 SHELL := /bin/bash
-IMAGE_TAG   ?= 0.2.2
+IMAGE_TAG   ?= 0.2.3
 KIND_CONFIG ?= kind-config.yaml
 #for airflow
 AIRFLOW_VENV ?= $(HOME)/airflow/.venv
@@ -8,7 +8,7 @@ AIRFLOW_VENV ?= $(HOME)/airflow/.venv
 HEADLAMP_NS ?= capmkt
 HEADLAMP_PORT ?= 30080
 HEADLAMP_URL := https://githubusercontent.com
-HEADLAMP_MANIFEST := ./headlamp.yaml
+HEADLAMP_MANIFEST := ./k8s/addons/headlamp.yaml
 .PHONY: db-up db-down db-reset db-restart psql build health test lint \
         kind-up kind-down kind-load helm-up helm-down ov-build ov-run psql-k8s pf-k8s
 #WSL postgres: docker compose up -d postgres

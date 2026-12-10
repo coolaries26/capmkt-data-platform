@@ -1,3 +1,20 @@
 {
-    "makefile.configureOnOpen": true
+    "makefile.configureOnOpen": true,
+    "dbt.enableCollaboration": false,
+    "dbt.enableNewLineagePanel": true,
+    "dbt.allowListFolders": [
+        "dbt"
+    ],
+    "dbt.dbtPythonPathOverride": "",
+    "python.terminal.useEnvFile": true,
+    "dbt.perspectiveTheme": "Vintage",
+    "python.testing.unittestArgs": [
+        "-v",
+        "-s",
+        "./tests",
+        "-p",
+        "test*.py"
+    ],
+    "python.testing.pytestEnabled": false,
+    "python.testing.unittestEnabled": true
 }

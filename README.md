@@ -127,33 +127,33 @@ section 11. Phases 1 to 3 close the gaps that matter most, so they come first.
 
 ### Phase 0: Hygiene (Wed 18 Nov)
 
-- [ ] Stop tracking `.env` and `logs/`; rotate the database password; commit `.env.example` only
-- [ ] Move the original long plan to `docs/design_plan.md`; commit this README
-- [ ] Add `Makefile`, `.dockerignore`, and `docs/daily_log/` (template in the lab guide)
+- [x] Stop tracking `.env` and `logs/`; rotate the database password; commit `.env.example` only
+- [x] Move the original long plan to `docs/design_plan.md`; commit this README
+- [x] Add `Makefile`, `.dockerignore`, and `docs/daily_log/` (template in the lab guide)
 
 ### Phase 1: Containers and Kubernetes (Weeks 1-2, 19 Nov to 2 Dec)
 
 Guide: [`docs/lab/docker-k8s-lab.md`](docs/lab/docker-k8s-lab.md) (ten days, ten deliverables)
 
-- [ ] Docker Engine in WSL; Postgres in compose with healthcheck, named volume and DDL on first start
-- [ ] Multi-stage Dockerfile (uv, non-root numeric UID, `.dockerignore`, layer caching understood)
-- [ ] Compose stack: `postgres`, `app` (profile `tools`), `streamlit`; `depends_on: service_healthy`
+- [x] Docker Engine in WSL; Postgres in compose with healthcheck, named volume and DDL on first start
+- [x] Multi-stage Dockerfile (uv, non-root numeric UID, `.dockerignore`, layer caching understood)
+- [x] Compose stack: `postgres`, `app` (profile `tools`), `streamlit`; `depends_on: service_healthy`
 - [ ] Image scanned with Trivy; tagged by semver and git SHA; built in GitHub Actions; pushed to GHCR
-- [ ] kind cluster (1 control plane, 2 workers); Deployments, rollouts and rollbacks understood
-- [ ] Postgres StatefulSet with PVC, Secret, ConfigMap and probes; data survives pod deletion
-- [ ] Ingest as a Job, then a CronJob (timezone, concurrencyPolicy, backoff, deadlines, limits, securityContext)
+- [x] kind cluster (1 control plane, 2 workers); Deployments, rollouts and rollbacks understood
+- [x] Postgres StatefulSet with PVC, Secret, ConfigMap and probes; data survives pod deletion
+- [x] Ingest as a Job, then a CronJob (timezone, concurrencyPolicy, backoff, deadlines, limits, securityContext)
 - [ ] Streamlit Deployment and Service; six-fault debugging drill written up in `docs/lab/debug-log.md`
-- [ ] Helm chart `charts/capmkt` with `values.yaml`; install, upgrade and rollback demonstrated
+- [x] Helm chart `charts/capmkt` with `values.yaml`; install, upgrade and rollback demonstrated
 
 **Done when:** `make kind-up && helm install capmkt charts/capmkt -n capmkt --create-namespace`
 brings up the whole stack from an empty machine, and you can explain every line of it.
 
 ### Phase 2: Core pipeline, container-first (Weeks 3-4, 3 to 16 Dec)
 
-- [ ] NSE client (headers, cookie warm-up, tenacity retries, 404 treated as `NO_FILE`)
-- [ ] Metadata-driven parser; COPY loader; delete-and-insert per date; audit rows; `backfill` command
-- [ ] `sync_metadata_to_seeds.py`; metadata-driven staging macro; `metadata_dq` generic test
-- [ ] `fct_daily_prices` incremental model with late-arrival lookback; standard dbt tests
+- [x] NSE client (headers, cookie warm-up, tenacity retries, 404 treated as `NO_FILE`)
+- [x] Metadata-driven parser; COPY loader; delete-and-insert per date; audit rows; `backfill` command
+- [x] `sync_metadata_to_seeds.py`; metadata-driven staging macro; `metadata_dq` generic test
+- [x] `fct_daily_prices` incremental model with late-arrival lookback; standard dbt tests
 - [ ] Pipeline runs as Kubernetes Jobs and a CronJob; pytest and ruff green in CI
 
 ### Phase 3: AWS (Weeks 5-6, 17 to 30 Dec)

@@ -1,0 +1,43 @@
+version: 2
+
+models:
+  - name: ingestion_health
+    description: >
+      Health of the daily load for every expected trading day, including gaps (MISSING) and days where
+      the fact table is out of step with the raw data (fct_in_sync = false).
+    columns:
+      - name: trade_date
+        data_tests: [unique, not_null]
+      - name: health_status
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [LOADED, NO_FILE, FAILED, IN_PROGRESS, MISSING]
+
+unit_tests:
+  - name: ingestion_health_statuses
+    description: Each kind of day is classified correctly and weekends are not expected trading days.
+    model: ingestion_health
+    given:
+      # every mocked row must list the same columns (dbt combines them row by row), so nulls are explicit
+      - input: source('audit', 'ingestion_log')
+        rows:
+          - {dataset: bhavcopy_cm, trade_date: '2026-12-01', status: SUCCESS, load_id: 1, rows_loaded: 3,    started_at: '2026-12-01 14:00:00+00'}
+          - {dataset: bhavcopy_cm, trade_date: '2026-12-02', status: FAILED,  load_id: 2, rows_loaded: null, started_at: '2026-12-02 14:00:00+00'}
+          - {dataset: bhavcopy_cm, trade_date: '2026-12-04', status: NO_FILE, load_id: 3, rows_loaded: null, started_at: '2026-12-04 14:00:00+00'}
+          - {dataset: bhavcopy_cm, trade_date: '2026-12-07', status: SUCCESS, load_id: 4, rows_loaded: 2,    started_at: '2026-12-07 14:00:00+00'}
+          - {dataset: sample,      trade_date: '2026-11-13', status: SUCCESS, load_id: 5, rows_loaded: 3,    started_at: '2026-11-13 14:00:00+00'}
+      - input: ref('fct_daily_prices')
+        rows:
+          - {trade_date: '2026-12-01'}
+          - {trade_date: '2026-12-01'}
+          - {trade_date: '2026-12-01'}
+          - {trade_date: '2026-12-07'}
+    expect:
+      rows:
+        - {trade_date: '2026-12-01', health_status: LOADED,  fct_rows: 3,    fct_in_sync: true}
+        - {trade_date: '2026-12-02', health_status: FAILED,  fct_rows: null, fct_in_sync: null}
+        - {trade_date: '2026-12-03', health_status: MISSING, fct_rows: null, fct_in_sync: null}
+        - {trade_date: '2026-12-04', health_status: NO_FILE, fct_rows: null, fct_in_sync: null}
+        - {trade_date: '2026-12-07', health_status: LOADED,  fct_rows: 1,    fct_in_sync: false}
