@@ -1,5 +1,5 @@
 SHELL := /bin/bash
-IMAGE_TAG   ?= 0.2.3
+IMAGE_TAG   ?= 0.3.0
 KIND_CONFIG ?= kind-config.yaml
 #for airflow
 AIRFLOW_VENV ?= $(HOME)/airflow/.venv
@@ -10,7 +10,10 @@ HEADLAMP_PORT ?= 30080
 HEADLAMP_URL := https://githubusercontent.com
 HEADLAMP_MANIFEST := ./k8s/addons/headlamp.yaml
 .PHONY: db-up db-down db-reset db-restart psql build health test lint \
-        kind-up kind-down kind-load helm-up helm-down ov-build ov-run psql-k8s pf-k8s
+        kind-up kind-down kind-load helm-up helm-down ov-build ov-run psql-k8s pf-k8s seeds dbt-local ci ci-dbt release \
+        pf-start pf-stop pf-status airflow-up airflow-down airflow-status airflow-logs airflow-password airflow-image \
+		headlamp-install headlamp-url headlamp-token headlamp-stop headlamp-start headlamp-delete
+
 #WSL postgres: docker compose up -d postgres
 db-up:
 	docker compose up -d postgres
@@ -61,8 +64,14 @@ airflow-logs:
 airflow-password:
 	bash scripts/airflow_ctl.sh password
 
+# Send a test alert on the channel(s) configured in ~/airflow/alerts.env
+alert-test:
+	@source "$(HOME)/airflow/env.sh"; source "$(AIRFLOW_VENV)/bin/activate"; python airflow/dags/capmkt_alerts.py "capmkt test alert from $$(hostname)"
+
 # Tell the DAG which image tag to run (stored in Airflow's database; `make release` does this for you)
 airflow-image:
+	@docker exec capmkt-control-plane crictl images 2>/dev/null | grep -qE "capmkt +$(IMAGE_TAG) " \
+	  || echo "WARNING: capmkt:$(IMAGE_TAG) is not loaded in the kind cluster, so DAG pods cannot start. Run: make kind-load IMAGE_TAG=$(IMAGE_TAG)"
 	@if [ -x "$(AIRFLOW_VENV)/bin/airflow" ]; then \
 	  source "$(AIRFLOW_VENV)/bin/activate"; source "$(HOME)/airflow/env.sh"; \
 	  airflow variables set capmkt_image "capmkt:$(IMAGE_TAG)" 2>&1 | tail -1; \
@@ -79,6 +88,23 @@ test:
 
 lint:
 	uv run ruff check . && uv run ruff format --check .
+
+# --- CI, run locally BEFORE you push ---
+# Same commands as the "checks" job in .github/workflows/ci.yml
+ci:
+	uv run ruff check .
+	uv run ruff format --check .
+	uv run pytest -q -m "not integration"
+	uv run python scripts/sync_metadata_to_seeds.py --check
+	PGHOST=localhost PGPORT=5432 PGUSER=ci PGPASSWORD=ci PGDATABASE=ci uv run dbt parse --project-dir dbt --profiles-dir dbt
+
+# Same steps as the "dbt" job: throwaway Postgres in Docker, repo DDL, then dbt build on the empty database
+ci-dbt:
+	-@docker rm -f capmkt-ci-pg >/dev/null 2>&1
+	docker run -d --name capmkt-ci-pg -e POSTGRES_USER=ci -e POSTGRES_PASSWORD=ci -e POSTGRES_DB=ci -p 55432:5432 postgres:16 >/dev/null
+	@until docker exec capmkt-ci-pg pg_isready -h 127.0.0.1 -U ci -d ci >/dev/null 2>&1; do sleep 1; done
+	@for f in docker/initdb/*.sql; do echo "applying $$f"; docker exec -i capmkt-ci-pg psql -U ci -d ci -v ON_ERROR_STOP=1 -q < "$$f" || { docker rm -f capmkt-ci-pg >/dev/null; exit 1; }; done
+	PGHOST=127.0.0.1 PGPORT=55432 PGUSER=ci PGPASSWORD=ci PGDATABASE=ci uv run dbt build --project-dir dbt --profiles-dir dbt; rc=$$?; docker rm -f capmkt-ci-pg >/dev/null; exit $$rc
 
 # --- dbt ---
 # Regenerate the metadata seeds from config/datasets.yml (commit the CSVs)
@@ -122,7 +148,6 @@ release:
 helm-down:
 	helm uninstall capmkt -n capmkt || true
 
-#use GPU experiments
 ov-build:
 	docker build -f docker/openvino/Dockerfile -t capmkt-openvino:dev .
 

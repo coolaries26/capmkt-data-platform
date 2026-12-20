@@ -393,6 +393,9 @@ def load_sample() -> None:
     typer.echo(f"loaded {len(rows)} sample rows, load_id={load_id}")
 
 
+from capmkt_data_platform.calendar_cli import register
+
+register(app)
 # ---------for WSL docker and airflow-----------
 
 if __name__ == "__main__":

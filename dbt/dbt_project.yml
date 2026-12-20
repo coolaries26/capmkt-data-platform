@@ -23,3 +23,8 @@ models:
 seeds:
   capmkt:
     +schema: ref
+
+on-run-start:
+  - "{{ create_dq_results_table() }}"
+on-run-end:
+  - "{{ store_test_results(results) }}"

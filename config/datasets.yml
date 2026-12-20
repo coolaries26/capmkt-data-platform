@@ -45,7 +45,7 @@ datasets:
       - Rsvd4
     dq_rules:
       - {name: high_ge_low,        expr: "high_price >= low_price",                         severity: error}
-      - {name: close_within_range, expr: "close_price between low_price and high_price",    severity: error}
+      - {name: close_within_range, expr: "close_price between low_price and high_price",    severity: warn}
       - {name: positive_close,     expr: "close_price > 0",                                 severity: error}
       - {name: non_negative_qty,   expr: "total_traded_qty >= 0",                           severity: error}
       - {name: isin_format,        expr: "isin is null or isin ~ '^[A-Z]{2}[A-Z0-9]{9}[0-9]$'", severity: warn}

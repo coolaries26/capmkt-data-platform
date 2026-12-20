@@ -1,0 +1,33 @@
+version: 2
+
+sources:
+  - name: monitoring
+    description: Written by the on-run-end hook in macros/dq_results.sql (not by a model).
+    schema: monitoring
+    tables:
+      - name: dq_test_results
+        description: One row per test or unit-test result per dbt run (append-only history).
+
+models:
+  - name: dq_latest
+    description: Most recent result of each test; the current data-quality state.
+    columns:
+      - name: unique_id
+        data_tests: [unique, not_null]
+      - name: status
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [pass, warn, fail, error, skipped]
+
+  - name: dq_daily_summary
+    description: Per-day totals of test outcomes with an overall PASS, WARN or FAIL.
+    columns:
+      - name: run_date
+        data_tests: [unique, not_null]
+      - name: overall_status
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [PASS, WARN, FAIL]

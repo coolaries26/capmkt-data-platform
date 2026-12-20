@@ -19,6 +19,9 @@ from datetime import timedelta
 import pendulum
 from airflow.providers.cncf.kubernetes.operators.pod import KubernetesPodOperator
 from airflow.sdk import DAG
+
+# Lives next to this file in airflow/dags/; Airflow puts that folder on the import path.
+from capmkt_alerts import notify_failure
 from kubernetes.client import models as k8s
 
 NAMESPACE = "capmkt"
@@ -26,7 +29,7 @@ KUBE_CONFIG = "/home/alsriva/.kube/config"  # Airflow runs in WSL, outside the c
 KUBE_CONTEXT = "kind-capmkt"
 
 # Change the tag without editing this file: Admin > Variables > capmkt_image
-IMAGE = "{{ var.value.get('capmkt_image', 'capmkt:0.2.2') }}"
+IMAGE = "{{ var.value.get('capmkt_image', 'capmkt:0.2.0') }}"
 
 # Verify once with `airflow dags test capmkt_daily <date>` that this renders the date you expect.
 RUN_DATE = "{{ ds }}"
@@ -41,7 +44,9 @@ TMP_VOLUME = k8s.V1Volume(name="tmp", empty_dir=k8s.V1EmptyDirVolumeSource())
 TMP_MOUNT = k8s.V1VolumeMount(name="tmp", mount_path="/tmp")
 
 
-def pod_step(task_id: str, *, arguments: list[str], cmds: list[str] | None = None, **kwargs):
+def pod_step(
+    task_id: str, *, arguments: list[str], cmds: list[str] | None = None, **kwargs
+):
     """One pipeline step = one short-lived Pod running the capmkt image."""
     return KubernetesPodOperator(
         task_id=task_id,
@@ -62,7 +67,9 @@ def pod_step(task_id: str, *, arguments: list[str], cmds: list[str] | None = Non
         },
         volumes=[TMP_VOLUME],
         volume_mounts=[TMP_MOUNT],
-        security_context=k8s.V1PodSecurityContext(run_as_non_root=True, run_as_user=10001),
+        security_context=k8s.V1PodSecurityContext(
+            run_as_non_root=True, run_as_user=10001
+        ),
         container_resources=k8s.V1ResourceRequirements(
             requests={"cpu": "100m", "memory": "256Mi"},
             limits={"memory": "1Gi"},
@@ -84,11 +91,16 @@ def pod_step(task_id: str, *, arguments: list[str], cmds: list[str] | None = Non
 
 with DAG(
     dag_id="capmkt_daily",
-    schedule="30 19 * * 1-5",
+    schedule="30 19 * * 1-7",
     start_date=pendulum.datetime(2026, 12, 1, tz="Asia/Kolkata"),
     catchup=False,
     max_active_runs=1,
-    default_args={"retries": 3, "retry_delay": timedelta(minutes=15)},
+    default_args={
+        "retries": 3,
+        "retry_delay": timedelta(minutes=15),
+        # Fires once a task has failed for good (after its retries); never breaks the run itself.
+        "on_failure_callback": notify_failure,
+    },
     tags=["capmkt"],
 ):
     # Download (if needed), parse and load one trade date. Exit 99 = no file -> skip the rest.
