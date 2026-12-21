@@ -609,6 +609,7 @@ and explain the difference between `down` and `down -v`.
 
 ```python
 """Minimal CLI used by the container lab."""
+
 import os
 from datetime import date
 

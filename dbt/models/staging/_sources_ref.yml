@@ -1,0 +1,16 @@
+version: 2
+
+sources:
+  - name: ref
+    description: Reference tables created by the database DDL (not by dbt).
+    schema: ref
+    tables:
+      - name: trading_calendar
+        description: >
+          One row per calendar day with is_trading_day, built by `load-calendar` from the official NSE holiday
+          circulars and from what the pipeline observed.
+        columns:
+          - name: cal_date
+            data_tests: [unique, not_null]
+          - name: is_trading_day
+            data_tests: [not_null]

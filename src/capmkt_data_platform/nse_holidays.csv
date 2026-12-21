@@ -1,0 +1,74 @@
+date,kind,description,reference
+12/25/2023,holiday,Christmas,git
+11/27/2023,holiday,Gurunanak Jayanti,git
+11/14/2023,holiday,Diwali Balipratipada,git
+10/24/2023,holiday,Dussehra,git
+10/2/2023,holiday,Mahatma Gandhi Jayanti,git
+9/28/2023,holiday,Id-E-Milad,git
+9/19/2023,holiday,Ganesh Chaturthi,git
+8/16/2023,holiday,Parsi New Year,git
+8/15/2023,holiday,Independence Day,git
+6/29/2023,holiday,Bakri Id,git
+5/5/2023,holiday,Buddha Pournima,git
+5/1/2023,holiday,Maharashtra Day,git
+4/14/2023,holiday,Dr.Baba Saheb Ambedkar Jayanti,git
+4/7/2023,holiday,Good Friday,git
+4/4/2023,holiday,Mahavir Jayanti,git
+3/30/2023,holiday,Ram Navami,git
+3/22/2023,holiday,Gudhipadwa,git
+3/7/2023,holiday,Holi,git
+1/26/2023,holiday,Republic Day,git
+12/25/2024,holiday,Christmas,git
+11/20/2024,holiday,Maharashtra Assembly Elections,git
+11/15/2024,holiday,Gurunanak Jayanti,git
+11/1/2024,holiday,Diwali-Laxmi Pujan*,git
+10/2/2024,holiday,Mahatma Gandhi Jayanti,git
+8/15/2024,holiday,Independence Day,git
+7/17/2024,holiday,Moharram,git
+6/17/2024,holiday,Bakri Eid,git
+5/1/2024,holiday,Maharashtra Day,git
+4/17/2024,holiday,Ram Navami,git
+4/11/2024,holiday,Eid-Ul-Fitr (Ramzan Eid),git
+3/29/2024,holiday,Good Friday,git
+3/25/2024,holiday,Holi,git
+3/8/2024,holiday,Maha Shivaratri,git
+1/26/2024,holiday,Republic Day,git
+1/22/2024,holiday,Special Holiday,git
+1/26/2025,holiday,Republic Day (falls on a Sunday),NSE/CMTR/65587
+2/26/2025,holiday,Mahashivratri,NSE/CMTR/65587
+3/14/2025,holiday,Holi,NSE/CMTR/65587
+3/31/2025,holiday,Id-Ul-Fitr (Ramzan Eid),NSE/CMTR/65587
+4/6/2025,holiday,Shri Ram Navami (falls on a Sunday),NSE/CMTR/65587
+4/10/2025,holiday,Shri Mahavir Jayanti,NSE/CMTR/65587
+4/14/2025,holiday,Dr. Baba Saheb Ambedkar Jayanti,NSE/CMTR/65587
+4/18/2025,holiday,Good Friday,NSE/CMTR/65587
+5/1/2025,holiday,Maharashtra Day,NSE/CMTR/65587
+6/7/2025,holiday,Bakri Id (falls on a Saturday),NSE/CMTR/65587
+7/6/2025,holiday,Muharram (falls on a Sunday),NSE/CMTR/65587
+8/15/2025,holiday,Independence Day,NSE/CMTR/65587
+8/27/2025,holiday,Ganesh Chaturthi,NSE/CMTR/65587
+10/2/2025,holiday,Mahatma Gandhi Jayanti / Dussehra,NSE/CMTR/65587
+10/21/2025,special_session,Diwali Laxmi Pujan: market closed except the Muhurat trading session,NSE/CMTR/65587
+10/22/2025,holiday,Diwali-Balipratipada,NSE/CMTR/65587
+11/5/2025,holiday,Prakash Gurpurb Sri Guru Nanak Dev,NSE/CMTR/65587
+12/25/2025,holiday,Christmas,NSE/CMTR/65587
+1/15/2026,holiday,Municipal Corporation Elections in Maharashtra (added after the December 2025 list),NSE/CMTR/72260
+1/26/2026,holiday,Republic Day,NSE/FAOP/71777
+2/15/2026,holiday,Mahashivratri (falls on a Sunday),NSE/FAOP/71777
+3/3/2026,holiday,Holi,NSE/FAOP/71777
+3/21/2026,holiday,Id-Ul-Fitr (Ramzan Eid) (falls on a Saturday),NSE/FAOP/71777
+3/26/2026,holiday,Shri Ram Navami,NSE/FAOP/71777
+3/31/2026,holiday,Shri Mahavir Jayanti,NSE/FAOP/71777
+4/3/2026,holiday,Good Friday,NSE/FAOP/71777
+4/14/2026,holiday,Dr. Baba Saheb Ambedkar Jayanti,NSE/FAOP/71777
+5/1/2026,holiday,Maharashtra Day,NSE/FAOP/71777
+5/28/2026,holiday,Bakri Id,NSE/FAOP/71777
+6/26/2026,holiday,Muharram,NSE/FAOP/71777
+8/15/2026,holiday,Independence Day (falls on a Saturday),NSE/FAOP/71777
+9/14/2026,holiday,Ganesh Chaturthi,NSE/FAOP/71777
+10/2/2026,holiday,Mahatma Gandhi Jayanti,NSE/FAOP/71777
+10/20/2026,holiday,Dussehra,NSE/FAOP/71777
+11/8/2026,special_session,Diwali Laxmi Pujan: Muhurat trading session on a Sunday,NSE/FAOP/71777
+11/10/2026,holiday,Diwali-Balipratipada,NSE/FAOP/71777
+11/24/2026,holiday,Prakash Gurpurb Sri Guru Nanak Dev,NSE/FAOP/71777
+12/25/2026,holiday,Christmas,NSE/FAOP/71777

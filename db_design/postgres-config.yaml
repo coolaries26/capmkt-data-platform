@@ -1,0 +1,56 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: postgres-config
+data:
+  postgresql.conf: |
+    listen_addresses = '*'
+    max_connections = 100
+
+    # --- Memory & Buffers (sized for ~2GB container limit) ---
+    shared_buffers = 512MB
+    effective_cache_size = 1536MB
+    work_mem = 16MB
+    maintenance_work_mem = 128MB
+    huge_pages = off
+
+    # --- WAL & Checkpoints ---
+    wal_level = replica
+    max_wal_size = 1GB
+    min_wal_size = 256MB
+    checkpoint_completion_target = 0.9
+    wal_compression = on
+
+    # --- Autovacuum Tuning ---
+    autovacuum = on
+    autovacuum_max_workers = 3
+    autovacuum_naptime = 30s
+    autovacuum_vacuum_scale_factor = 0.05
+    autovacuum_analyze_scale_factor = 0.02
+    autovacuum_vacuum_cost_limit = 1000
+
+    # --- SSL Hardening ---
+    ssl = on
+    ssl_cert_file = '/etc/postgresql/ssl/server.crt'
+    ssl_key_file = '/etc/postgresql/ssl/server.key'
+    ssl_min_protocol_version = 'TLSv1.2'
+    password_encryption = 'scram-sha-256'
+
+    # --- Log Rotation ---
+    logging_collector = on
+    log_directory = '/var/log/postgresql'
+    log_filename = 'postgresql-%Y-%m-%d_%H%M%S.log'
+    log_rotation_age = 1d
+    log_rotation_size = 50MB
+    log_truncate_on_rotation = on
+    log_connections = on
+    log_disconnections = on
+
+  pg_hba.conf: |
+    # Local socket access inside pod
+    local   all             all                                     scram-sha-256
+    # Enforce SSL for all TCP connections
+    hostssl all             all             0.0.0.0/0               scram-sha-256
+    hostssl all             all             ::/0                    scram-sha-256
+    # Reject non-SSL TCP connections
+    hostnossl all           all             0.0.0.0/0               reject

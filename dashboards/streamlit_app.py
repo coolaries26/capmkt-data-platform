@@ -30,7 +30,9 @@ def query(sql: str, params: tuple | None = None) -> pd.DataFrame:
         return pd.DataFrame(cur.fetchall(), columns=columns)
 
 
-def safe_query(sql: str, params: tuple | None = None, hint: str = "Run `dbt build` first.") -> pd.DataFrame:
+def safe_query(
+    sql: str, params: tuple | None = None, hint: str = "Run `dbt build` first."
+) -> pd.DataFrame:
     try:
         return query(sql, params)
     except psycopg.Error as exc:
@@ -39,11 +41,15 @@ def safe_query(sql: str, params: tuple | None = None, hint: str = "Run `dbt buil
         return pd.DataFrame()
 
 
-tab_health, tab_market, tab_security = st.tabs(["Ingestion health", "Market summary", "Securities"])
+tab_health, tab_dq, tab_market, tab_security = st.tabs(
+    ["Ingestion health", "Data quality", "Market summary", "Securities"]
+)
 
 # ---------------------------------------------------------------- ingestion health
 with tab_health:
-    health = safe_query("select * from monitoring.ingestion_health order by trade_date desc")
+    health = safe_query(
+        "select * from monitoring.ingestion_health order by trade_date desc"
+    )
     if not health.empty:
         counts = health["health_status"].value_counts()
         out_of_sync = int(health["fct_in_sync"].eq(False).sum())
@@ -55,7 +61,8 @@ with tab_health:
         c5.metric("Fact table out of sync", out_of_sync)
 
         problems = health[
-            health["health_status"].isin(["MISSING", "FAILED", "IN_PROGRESS"]) | health["fct_in_sync"].eq(False)
+            health["health_status"].isin(["MISSING", "FAILED", "IN_PROGRESS"])
+            | health["fct_in_sync"].eq(False)
         ]
         if problems.empty:
             st.success("No gaps, failures or out-of-sync days.")
@@ -79,6 +86,41 @@ with tab_health:
         if not log.empty:
             st.dataframe(log)
 
+# ---------------------------------------------------------------- data quality
+with tab_dq:
+    latest = safe_query(
+        "select test_name, tested_model, test_type, severity, status, failures, run_at "
+        "from monitoring.dq_latest "
+        "order by case status when 'fail' then 1 when 'error' then 1 when 'warn' then 2 else 3 end, test_name"
+    )
+    if not latest.empty:
+        counts = latest["status"].value_counts()
+        failing = int(counts.get("fail", 0) + counts.get("error", 0))
+        q1, q2, q3, q4 = st.columns(4)
+        q1.metric("Tests passing", int(counts.get("pass", 0)))
+        q2.metric("Warnings", int(counts.get("warn", 0)))
+        q3.metric("Failing", failing)
+        q4.metric("Last run", str(latest["run_at"].max())[:19])
+
+        not_ok = latest[latest["status"] != "pass"]
+        if not_ok.empty:
+            st.success("Every test passed on its latest run.")
+        elif failing:
+            st.error(f"{failing} test(s) failing")
+            st.dataframe(not_ok)
+        else:
+            st.warning(f"{len(not_ok)} test(s) with warnings")
+            st.dataframe(not_ok)
+
+        daily = safe_query(
+            "select * from monitoring.dq_daily_summary order by run_date"
+        )
+        if not daily.empty:
+            st.subheader("Test outcomes per day")
+            st.bar_chart(daily.set_index("run_date")[["passed", "warned", "failed"]])
+        with st.expander("All tests, latest result"):
+            st.dataframe(latest)
+
 # ---------------------------------------------------------------- market summary
 with tab_market:
     summary = safe_query("select * from core.daily_market_summary order by trade_date")
@@ -87,19 +129,28 @@ with tab_market:
         m1, m2, m3, m4 = st.columns(4)
         m1.metric("Latest day", str(latest["trade_date"]))
         m2.metric("Securities traded", int(latest["securities"]))
-        m3.metric("Advancers / decliners", f"{int(latest['advancers'])} / {int(latest['decliners'])}")
+        m3.metric(
+            "Advancers / decliners",
+            f"{int(latest['advancers'])} / {int(latest['decliners'])}",
+        )
         m4.metric("Traded value", f"{float(latest['total_traded_value'] or 0):,.0f}")
 
         st.subheader("Traded value")
-        st.line_chart(summary.set_index("trade_date")["total_traded_value"].astype(float))
+        st.line_chart(
+            summary.set_index("trade_date")["total_traded_value"].astype(float)
+        )
         st.subheader("Market breadth")
-        st.bar_chart(summary.set_index("trade_date")[["advancers", "decliners", "unchanged"]])
+        st.bar_chart(
+            summary.set_index("trade_date")[["advancers", "decliners", "unchanged"]]
+        )
         with st.expander("Table"):
             st.dataframe(summary.sort_values("trade_date", ascending=False))
 
 # ---------------------------------------------------------------- securities
 with tab_security:
-    securities = safe_query("select symbol, series, instrument_name from core.dim_security order by symbol, series")
+    securities = safe_query(
+        "select symbol, series, instrument_name from core.dim_security order by symbol, series"
+    )
     if not securities.empty:
         labels = [f"{r.symbol} ({r.series})" for r in securities.itertuples()]
         choice = st.selectbox("Security", labels)
@@ -112,7 +163,9 @@ with tab_security:
         )
         if not prices.empty:
             st.subheader("Close price and VWAP")
-            st.line_chart(prices.set_index("trade_date")[["close_price", "vwap"]].astype(float))
+            st.line_chart(
+                prices.set_index("trade_date")[["close_price", "vwap"]].astype(float)
+            )
             with st.expander("Daily prices"):
                 st.dataframe(prices.sort_values("trade_date", ascending=False))
 
@@ -125,5 +178,7 @@ with tab_security:
         )
         if not history.empty:
             st.subheader("Attribute history (SCD2)")
-            st.caption("Valid-from/to are when the platform observed each version, not the exchange's effective dates.")
+            st.caption(
+                "Valid-from/to are when the platform observed each version, not the exchange's effective dates."
+            )
             st.dataframe(history)

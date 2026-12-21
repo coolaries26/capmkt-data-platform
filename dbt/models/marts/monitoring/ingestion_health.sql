@@ -1,6 +1,7 @@
 {#-
-  One row per expected trading day (every weekday between the first and last day we have a log entry for,
-  plus any weekend day that has a log entry, for special sessions) with the health of its load.
+  One row per expected trading day, with the health of its load. Expected days come from
+  ref.trading_calendar (official holidays and observed loads); if that table is empty the model falls back to
+  every weekday between the first and last log entry. Any day with a log entry is always included.
 
   health_status, in priority order:
     LOADED       a SUCCESS load exists
@@ -61,14 +62,36 @@ weekdays as (
 
 ),
 
+calendar_table as (
+
+    -- Trading days according to ref.trading_calendar (official holidays plus what was actually observed).
+    select c.cal_date as trade_date
+    from {{ source('ref', 'trading_calendar') }} c
+    cross join bounds b
+    where c.is_trading_day
+      and c.cal_date between b.first_day and b.last_day
+
+),
+
 calendar as (
 
     -- `health_since` (dbt var, default: no limit) lets you say "I only expect data from this date on",
     -- so history you have deliberately not loaded does not show up as MISSING.
     select trade_date
-    from weekdays
+    from calendar_table
     where trade_date >= date '{{ var("health_since", "1900-01-01") }}'
+
     union
+
+    -- Calendar not loaded for this range (ref.trading_calendar empty): fall back to every weekday.
+    select trade_date
+    from weekdays
+    where not exists (select 1 from calendar_table)
+      and trade_date >= date '{{ var("health_since", "1900-01-01") }}'
+
+    union
+
+    -- Any day that has a log entry is always shown (special sessions, loads on days the calendar calls closed).
     select trade_date from per_date
 
 ),

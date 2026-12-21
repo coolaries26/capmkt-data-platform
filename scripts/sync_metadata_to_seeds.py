@@ -92,7 +92,9 @@ def outputs(config: dict) -> dict[Path, str]:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--check", action="store_true", help="do not write; exit 1 if files differ")
+    parser.add_argument(
+        "--check", action="store_true", help="do not write; exit 1 if files differ"
+    )
     args = parser.parse_args(argv)
 
     config = yaml.safe_load(DATASETS_FILE.read_text(encoding="utf-8"))
@@ -107,7 +109,9 @@ def main(argv: list[str] | None = None) -> int:
         for path in stale:
             print(f"out of date: {path.relative_to(ROOT)}", file=sys.stderr)
         if stale:
-            print("run: uv run python scripts/sync_metadata_to_seeds.py", file=sys.stderr)
+            print(
+                "run: uv run python scripts/sync_metadata_to_seeds.py", file=sys.stderr
+            )
             return 1
         print("metadata seeds are up to date")
         return 0

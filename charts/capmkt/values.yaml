@@ -64,6 +64,15 @@ tls:
 dns:
   ndots: ""
 
+# One-off: build ref.trading_calendar right now (the daily DAG also refreshes it as its last task):
+#   helm upgrade --install capmkt charts/capmkt -n capmkt -f values-local.yaml --set image.tag=<tag> --set calendar.enabled=true
+calendar:
+  enabled: false
+  deadlineSeconds: 600
+  resources:
+    requests: {cpu: 100m, memory: 128Mi}
+    limits: {memory: 512Mi}
+
 streamlit:
   enabled: true
   replicas: 1
