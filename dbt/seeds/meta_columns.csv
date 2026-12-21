@@ -2,7 +2,7 @@ dataset,ordinal,source_col,target_col,data_type,in_staging,transform
 bhavcopy_cm,1,TradDt,trade_date,date,true,
 bhavcopy_cm,2,BizDt,business_date,date,true,
 bhavcopy_cm,3,Sgmt,segment,text,true,
-bhavcopy_cm,4,Src,Source,text,true,
+bhavcopy_cm,4,Src,source,text,true,
 bhavcopy_cm,5,FinInstrmTp,instrument_type,text,true,
 bhavcopy_cm,6,FinInstrmId,instrument_id,text,true,
 bhavcopy_cm,7,ISIN,isin,text,true,
