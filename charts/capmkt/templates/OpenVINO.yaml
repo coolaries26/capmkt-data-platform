@@ -1,0 +1,49 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: openvino
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: openvino
+  template:
+    metadata:
+      labels:
+        app: openvino
+    spec:
+      containers:
+        - name: openvino
+          image: capmkt-openvino:dev
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            privileged: true # Required in WSL Kind to access /dev/dxg DirectX device
+          env:
+            - name: OV_CACHE_DIR
+              value: "/cache"
+            - name: LD_LIBRARY_PATH
+              value: "/usr/lib/wsl/lib"
+          resources:
+            requests:
+              memory: "512Mi"
+              cpu: "500m"
+            limits:
+              memory: "2Gi"
+              cpu: "2000m"
+          volumeMounts:
+            - name: dxg
+              mountPath: /dev/dxg
+            - name: wsl-lib
+              mountPath: /usr/lib/wsl
+              readOnly: true
+            - name: ov-cache
+              mountPath: /cache
+      volumes:
+        - name: dxg
+          hostPath:
+            path: /dev/dxg
+        - name: wsl-lib
+          hostPath:
+            path: /usr/lib/wsl
+        - name: ov-cache
+          emptyDir: {}

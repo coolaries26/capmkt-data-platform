@@ -23,7 +23,11 @@ with DAG(
     @task
     def send_test_alert() -> None:
         delivered = send_alert("capmkt test alert, triggered from the Airflow UI")
-        print("delivered" if delivered else "NOT delivered: check ALERT_CHANNEL and the channel's variables in ~/airflow/alerts.env")
+        print(
+            "delivered"
+            if delivered
+            else "NOT delivered: check ALERT_CHANNEL and the channel's variables in ~/airflow/alerts.env"
+        )
 
     @task
     def fail_on_purpose() -> None:
