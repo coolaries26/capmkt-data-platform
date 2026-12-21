@@ -3,7 +3,7 @@ capmkt:
   outputs:
     dev:
       type: postgres
-      host: "{{ env_var('KIND_PG_HOST', 'localhost') }}"
+      host: "{{ env_var('PGHOST', 'localhost') }}"
       port: "{{ env_var('PG_HOST_PORT', '5432') | as_number }}"
       sslmode: "{{ env_var('PGSSLMODE', 'require') }}"
       user: "{{ env_var('PGUSER') }}"
