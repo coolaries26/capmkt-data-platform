@@ -76,3 +76,9 @@ calendar:
 streamlit:
   enabled: true
   replicas: 1
+
+OpenVINO:
+  enabled: true
+  resources:
+    requests: {cpu: 500m, memory: 512Mi}
+    limits: {cpu: 2000m, memory: 2Gi}

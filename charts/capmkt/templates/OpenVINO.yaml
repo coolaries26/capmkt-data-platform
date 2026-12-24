@@ -1,3 +1,4 @@
+{{- if .Values.OpenVINO.enabled }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -47,3 +48,4 @@ spec:
             path: /usr/lib/wsl
         - name: ov-cache
           emptyDir: {}
+{{- end }}

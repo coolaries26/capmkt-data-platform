@@ -18,7 +18,7 @@ kubectl exec "$POD" -n "$NS" -- df -h /var/lib/postgresql/data \
   /var/lib/postgresql/data1 /var/lib/postgresql/data2 \
   /var/lib/postgresql/data3 /var/lib/postgresql/data4 \
   /var/log/postgresql
-kubectl exec "$POD" -n "$NS" -- sh -c 'ls -ld /var/lib/postgresql/data* /var/lib/postgresql/data*/ts /var/log/postgresql /etc/postgresql/ssl/..data/server.key'
+kubectl exec "$POD" -n "$NS" -- sh -c 'ls -ld /var/lib/postgresql/data* /var/log/postgresql'
 
 echo ""
 echo "=========================================================="

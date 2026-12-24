@@ -32,3 +32,17 @@ RUN mkdir -p /app/data/landing && chown -R 10001:10001 /app/data
 USER 10001
 ENTRYPOINT ["python", "-m", "capmkt_data_platform.cli"]
 CMD ["--help"]
+
+# postgresql 
+FROM postgres:16 AS postgres
+
+RUN mkdir -p /psql \
+    /var/lib/postgresql/data1 \
+    /var/lib/postgresql/data2 \
+    /var/lib/postgresql/data3 \
+    /var/lib/postgresql/data4 \
+    /var/log/postgresql && \
+    ln -s /usr/lib/postgresql/16 /psql/16 && \
+    chown -R postgres:postgres /var/lib/postgresql /var/log/postgresql
+
+ENV PATH="/psql/16/bin:${PATH}"

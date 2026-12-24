@@ -128,14 +128,14 @@ def test_callmebot_uses_params_and_never_logs_the_api_key(
     assert "KEY-SECRET-VALUE" not in caplog.text
 
 
-# def test_telegram_payload(alerts, calls, monkeypatch):
-#     monkeypatch.setenv("ALERT_CHANNEL", "telegram")
-#     monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "123:ABC")
-#     monkeypatch.setenv("TELEGRAM_CHAT_ID", "42")
-#     assert alerts.send_alert("hi") is True
-#     url, kwargs = calls[0]
-#     assert url == "https://api.telegram.org/bot123:ABC/sendMessage"
-#     assert kwargs["json"] == {"chat_id": "42", "text": "hi"}
+def test_telegram_payload(alerts, calls, monkeypatch):
+    monkeypatch.setenv("ALERT_CHANNEL", "telegram")
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "123:ABC")
+    monkeypatch.setenv("TELEGRAM_CHAT_ID", "42")
+    assert alerts.send_alert("hi") is True
+    _method, url, kwargs = calls[0]
+    assert url == "https://api.telegram.org/bot123:ABC/sendMessage"
+    assert kwargs["json"] == {"chat_id": "42", "text": "hi"}
 
 
 def test_several_channels_one_failing_does_not_stop_the_others(alerts, monkeypatch):
@@ -226,3 +226,44 @@ def test_connection_errors_do_not_leak_the_token_into_the_log(
     with caplog.at_level(logging.WARNING):
         assert alerts.send_alert("x") is False
     assert "ABCdef-SECRET" not in caplog.text
+
+
+def test_failure_message_without_an_exception_points_to_the_task_log(alerts):
+    """Airflow 3.1 passes no exception in the callback context; the message must still be useful."""
+    ti = SimpleNamespace(
+        dag_id="capmkt_daily",
+        task_id="ingest",
+        try_number=2,
+        log_url="http://localhost:8080/dags/capmkt_daily/runs/r1/tasks/ingest",
+    )
+    message = alerts.build_failure_message({"task_instance": ti, "run_id": "r1"})
+    assert "details are in the task log" in message
+    assert "no exception text" not in message
+    assert message.rstrip().endswith(
+        "http://localhost:8080/dags/capmkt_daily/runs/r1/tasks/ingest"
+    )
+
+
+def test_failure_message_falls_back_to_the_dag_page_when_there_is_no_log_url(
+    alerts, monkeypatch
+):
+    monkeypatch.setenv("AIRFLOW_UI_URL", "http://localhost:8080")
+    ti = SimpleNamespace(dag_id="capmkt_daily", task_id="ingest", try_number=1)
+    assert (
+        alerts.build_failure_message({"task_instance": ti})
+        .rstrip()
+        .endswith("http://localhost:8080/dags/capmkt_daily")
+    )
+
+
+def test_a_log_url_that_raises_does_not_break_the_alert(alerts):
+    class Broken:
+        dag_id, task_id, try_number = "d", "t", 1
+
+        @property
+        def log_url(self):
+            raise RuntimeError("cannot compute")
+
+    assert "capmkt FAILED: d" in alerts.build_failure_message(
+        {"task_instance": Broken()}
+    )

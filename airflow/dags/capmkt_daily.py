@@ -91,7 +91,7 @@ def pod_step(
 
 with DAG(
     dag_id="capmkt_daily",
-    schedule="30 19 * * 1-7",
+    schedule="30 19 * * 1-5",
     start_date=pendulum.datetime(2026, 12, 1, tz="Asia/Kolkata"),
     catchup=False,
     max_active_runs=1,
@@ -103,18 +103,34 @@ with DAG(
     },
     tags=["capmkt"],
 ):
-    # Download (if needed), parse and load one trade date. Exit 99 = no file -> skip the rest.
+    # 1. Skip the whole run on a day the exchange is closed. Exit 99 = known closed day. An unknown date or a
+    #    missing calendar exits 0, so a stale calendar never stops the pipeline.
+    check_trading_day = pod_step(
+        "check_trading_day",
+        arguments=["is-trading-day", "--date", RUN_DATE],
+        skip_on_exit_code=99,
+    )
+
+    # 2. Download (if needed), parse and load one trade date. Exit 99 = no file published -> skip the rest.
     ingest = pod_step(
         "ingest",
         arguments=["ingest", "--dataset", "bhavcopy_cm", "--date", RUN_DATE],
         skip_on_exit_code=99,
     )
 
-    # No dbt models exist yet (only macros), so this is a no-op until Phase 2 adds them.
+    # 3. Seeds, models, snapshot and ALL tests; the test results are stored in monitoring.dq_test_results.
     dbt_build = pod_step(
         "dbt_build",
         cmds=["dbt"],
         arguments=["build", "--project-dir", "dbt"],
     )
 
-    ingest >> dbt_build
+    # 4. Fold what was observed (loads, and days with no file) back into ref.trading_calendar. It also runs after a
+    #    skipped day (none_failed), because a no-file day on an unlisted date is exactly what it must learn from.
+    refresh_calendar = pod_step(
+        "refresh_calendar",
+        arguments=["load-calendar"],
+        trigger_rule="none_failed",
+    )
+
+    check_trading_day >> ingest >> dbt_build >> refresh_calendar
