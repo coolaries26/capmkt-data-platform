@@ -10,7 +10,7 @@ models:
           name: dq_rules_error
           arguments:
             dataset: bhavcopy_cm
-            severity_level: warn
+            severity_level: error
       - metadata_dq:
           name: dq_rules_warn
           arguments:

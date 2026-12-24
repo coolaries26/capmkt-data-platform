@@ -3,5 +3,41 @@ apiVersion: kind.x-k8s.io/v1alpha4
 name: capmkt
 nodes:
   - role: control-plane
+    extraMounts:
+      # Pass WSL Intel GPU device & driver libraries into Kind node
+      - hostPath: /dev/dxg
+        containerPath: /dev/dxg
+      - hostPath: /usr/lib/wsl
+        containerPath: /usr/lib/wsl
+        readOnly: true
+      # Optional: Map dedicated WSL host folders for data1-data4 if desired
+      - hostPath: /mnt/wsl-data/pg-partitions
+        containerPath: /var/local-pg-partitions
+    extraPortMappings:
+      # Expose Streamlit directly to Windows browser on localhost:8501
+      - containerPort: 30501
+        hostPort: 8501
+        protocol: TCP
+      - containerPort: 30432
+        hostPort: 5434
+        protocol: TCP
   - role: worker
+    extraMounts:
+      - hostPath: /dev/dxg
+        containerPath: /dev/dxg
+      - hostPath: /usr/lib/wsl
+        containerPath: /usr/lib/wsl
+        readOnly: true
+      # Optional: Map dedicated WSL host folders for data1-data4 if desired
+      - hostPath: /mnt/wsl-data/pg-partitions
+        containerPath: /var/local-pg-partitions
   - role: worker
+    extraMounts:
+      - hostPath: /dev/dxg
+        containerPath: /dev/dxg
+      - hostPath: /usr/lib/wsl
+        containerPath: /usr/lib/wsl
+        readOnly: true
+      # Optional: Map dedicated WSL host folders for data1-data4 if desired
+      - hostPath: /mnt/wsl-data/pg-partitions
+        containerPath: /var/local-pg-partitions

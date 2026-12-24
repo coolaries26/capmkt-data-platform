@@ -1,13 +1,14 @@
 SHELL := /bin/bash
-IMAGE_TAG   ?= 0.3.0
+IMAGE_TAG   ?= 0.3.2
 KIND_CONFIG ?= kind-config.yaml
 #for airflow
 AIRFLOW_VENV ?= $(HOME)/airflow/.venv
 
 #for headlamp
-HEADLAMP_NS ?= capmkt
+HEADLAMP_NS ?= kube-system
 HEADLAMP_PORT ?= 30080
-HEADLAMP_URL := https://githubusercontent.com
+#HEADLAMP_URL := https://githubusercontent.com
+HEADLAMP_URL := https://raw.githubusercontent.com/kubernetes-sigs/headlamp/main/kubernetes-headlamp.yaml
 HEADLAMP_MANIFEST := ./k8s/addons/headlamp.yaml
 .PHONY: db-up db-down db-reset db-restart psql build health test lint \
         kind-up kind-down kind-load helm-up helm-down ov-build ov-run psql-k8s pf-k8s seeds dbt-local ci ci-dbt release \
@@ -78,7 +79,10 @@ airflow-image:
 	else echo "Airflow venv not found at $(AIRFLOW_VENV); skipping"; fi
 
 build:
-	docker build -t capmkt:dev -t capmkt:$(IMAGE_TAG) .
+	docker build --target runtime -t capmkt:dev -t capmkt:$(IMAGE_TAG) .
+
+pg-build:
+	docker build --target postgres -t capmkt-postgres:16 .
 
 health:
 	docker compose run --rm app healthcheck
@@ -124,6 +128,7 @@ kind-down:
 
 kind-load:
 	kind load docker-image capmkt:$(IMAGE_TAG) --name capmkt
+	kind load docker-image capmkt-postgres:16 --name capmkt
 
 # Bootstraps everything the chart expects but does not own (namespace, Secret, init ConfigMap), then installs.
 helm-up: kind-load
@@ -132,7 +137,17 @@ helm-up: kind-load
 	kubectl -n capmkt create secret generic capmkt-db \
 	  --from-literal=PGUSER="$$PGUSER" --from-literal=PGPASSWORD="$$PGPASSWORD" --from-literal=PGDATABASE="$$PGDATABASE" \
 	  --dry-run=client -o yaml | kubectl apply -f -
+# The Postgres chart expects the SSL certs to be in a Secret named `postgres-ssl` with keys `server.crt` and `server.key`. The chart will mount them into the Postgres pod at `/etc/postgresql/ssl`.
+	@if [ -f certs/server.crt ] && [ -f certs/server.key ]; then \
+	  kubectl -n capmkt create secret generic postgres-ssl \
+	    --from-file=server.crt=certs/server.crt \
+	    --from-file=server.key=certs/server.key \
+	    --dry-run=client -o yaml | kubectl apply -f -; \
+	else \
+	  echo "ERROR: certs/server.crt or certs/server.key missing" >&2; exit 1; \
+	fi
 	kubectl -n capmkt create configmap postgres-initdb --from-file=docker/initdb/ --dry-run=client -o yaml | kubectl apply -f -
+# The chart expects a ConfigMap named `capmkt-ca` with the CA bundle (if you have one) so that Postgres can verify client certs. If you don't have a CA bundle, skip this step.
 	@if [ -f certs/ca-bundle.pem ]; then kubectl -n capmkt create configmap capmkt-ca --from-file=ca-bundle.pem=certs/ca-bundle.pem --dry-run=client -o yaml | kubectl apply -f -; fi
 	helm upgrade --install capmkt charts/capmkt -n capmkt --set image.tag=$(IMAGE_TAG) $(if $(wildcard values-local.yaml),-f values-local.yaml)
 	-@bash scripts/portforward.sh start
@@ -158,7 +173,10 @@ ov-run:
 ## Deploy Headlamp, create admin account, and expose via NodePort
 headlamp-install:
 	kubectl create namespace $(HEADLAMP_NS) --dry-run=client -o yaml | kubectl apply -f -
-	kubectl apply -f $(HEADLAMP_MANIFEST)
+	kubectl create serviceaccount headlamp-admin -n $(HEADLAMP_NS)
+	kubectl create clusterrolebinding headlamp-admin --serviceaccount=$(HEADLAMP_NS):headlamp-admin --clusterrole=cluster-admin
+#	kubectl apply -f $(HEADLAMP_MANIFEST)
+	kubectl apply -f $(HEADLAMP_URL)
 	kubectl rollout status deployment/headlamp -n $(HEADLAMP_NS)
 	@$(MAKE) headlamp-url
 	@$(MAKE) headlamp-token

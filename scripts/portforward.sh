@@ -1,17 +1,14 @@
 #!/usr/bin/env bash
-# Keep kubectl port-forwards to the cluster running in the background.
+# Keep kubectl port-forwards and TCP socat tunnels to the cluster running in the background.
 #
 #   scripts/portforward.sh start     # start (safe to run again: already-running forwards are left alone)
 #   scripts/portforward.sh stop
 #   scripts/portforward.sh status
 #   scripts/portforward.sh restart
 #
-# Why a script: `kubectl port-forward` stops whenever its pod restarts. Each forward here runs in a
-# loop that reconnects, and it keeps retrying while the cluster or the pod is not up yet, so you can
-# start it before `helm install` or right after a WSL restart.
-#
-#   Postgres  -> localhost:5434   (DBeaver, psql)
+#   Postgres  -> localhost:5434   (DBeaver, psql via socat -> Kind NodePort 30432)
 #   Streamlit -> localhost:8502   (browser)
+#   Headlamp  -> localhost:8085   (browser)
 #
 # Logs and PID files: ~/.local/state/capmkt-pf/
 
@@ -20,12 +17,16 @@ set -u
 NS="${NAMESPACE:-capmkt}"
 STATE_DIR="${CAPMKT_PF_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/capmkt-pf}"
 RETRY_SECONDS="${CAPMKT_PF_RETRY_SECONDS:-3}"
+KIND_CLUSTER="${KIND_CLUSTER_NAME:-capmkt}"
 
-# name:target:local_port:remote_port
+# Dynamically resolve the Kind control-plane container IP
+KIND_PG_HOST="${KIND_PG_HOST:-$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "${KIND_CLUSTER}-control-plane" 2>/dev/null || echo "127.0.0.1")}"
+
+# Format: name:target:local_port:remote_port:namespace
 FORWARDS=(
-  "postgres:svc/postgres:5434:5432"
-  "streamlit:svc/capmkt-streamlit:8502:80"
-  "headlamp:svc/headlamp:8085:80"
+  "postgres:socat/${KIND_PG_HOST}:5434:30432:capmkt"
+  "streamlit:svc/capmkt-streamlit:8502:80:capmkt"
+  "headlamp:svc/headlamp:8085:80:kube-system"
 )
 
 mkdir -p "$STATE_DIR"
@@ -40,15 +41,23 @@ port_open() {             # is something accepting connections on localhost:<por
 }
 
 run_loop() {              # runs inside the background process
-  local name=$1 target=$2 lport=$3 rport=$4 child=""
+  local name=$1 target=$2 lport=$3 rport=$4 ns=$5 child=""
   echo $$ >"$STATE_DIR/$name.pid"
   trap '[[ -n "$child" ]] && kill "$child" 2>/dev/null; rm -f "$STATE_DIR/$name.pid"; exit 0' TERM INT
   while true; do
-    kubectl -n "$NS" port-forward --address 127.0.0.1 "$target" "${lport}:${rport}" \
-      >>"$STATE_DIR/$name.log" 2>&1 &
+    if [[ "$target" == socat/* ]]; then
+      local remote_ip="${target#socat/}"
+      echo "$(date -Is) starting socat 127.0.0.1:${lport} -> ${remote_ip}:${rport}" >>"$STATE_DIR/$name.log"
+      socat "TCP-LISTEN:${lport},bind=127.0.0.1,fork,reuseaddr" "TCP:${remote_ip}:${rport}" \
+        >>"$STATE_DIR/$name.log" 2>&1 &
+    else
+      echo "$(date -Is) starting kubectl port-forward -n $ns $target ${lport}:${rport}" >>"$STATE_DIR/$name.log"
+      kubectl -n "$ns" port-forward --address 127.0.0.1 "$target" "${lport}:${rport}" \
+        >>"$STATE_DIR/$name.log" 2>&1 &
+    fi
     child=$!
     wait "$child"
-    echo "$(date -Is) port-forward $name exited; retrying in ${RETRY_SECONDS}s" >>"$STATE_DIR/$name.log"
+    echo "$(date -Is) forward $name exited; retrying in ${RETRY_SECONDS}s" >>"$STATE_DIR/$name.log"
     child=""
     sleep "$RETRY_SECONDS" &
     wait $!
@@ -57,14 +66,18 @@ run_loop() {              # runs inside the background process
 
 cmd_start() {
   command -v kubectl >/dev/null || { echo "kubectl not found" >&2; exit 1; }
-  local spec name target lport rport
+  local spec name target lport rport ns
   for spec in "${FORWARDS[@]}"; do
-    IFS=: read -r name target lport rport <<<"$spec"
+    IFS=: read -r name target lport rport ns <<<"$spec"
+    if [[ "$target" == socat/* ]] && ! command -v socat >/dev/null; then
+      echo "socat not found (install via: sudo apt-get install -y socat)" >&2
+      continue
+    fi
     if is_running "$name"; then
       echo "$name: already running (localhost:$lport)"
       continue
     fi
-    setsid nohup bash "$0" _loop "$name" "$target" "$lport" "$rport" >/dev/null 2>&1 &
+    setsid nohup "$0" _loop "$name" "$target" "$lport" "$rport" "$ns" >>"$STATE_DIR/$name.log" 2>&1 &
     echo "$name: started (localhost:$lport -> $target:$rport), log: $STATE_DIR/$name.log"
   done
 }
@@ -75,7 +88,9 @@ cmd_stop() {
     name=${spec%%:*}
     if is_running "$name"; then
       pid=$(cat "$STATE_DIR/$name.pid")
-      kill "$pid" 2>/dev/null
+      # Kill child processes (kubectl / socat) as well as the loop wrapper
+      pkill -P "$pid" 2>/dev/null || true
+      kill "$pid" 2>/dev/null || true
       echo "$name: stopped"
     else
       echo "$name: not running"
@@ -85,9 +100,9 @@ cmd_stop() {
 }
 
 cmd_status() {
-  local spec name target lport rport state
+  local spec name target lport rport ns state
   for spec in "${FORWARDS[@]}"; do
-    IFS=: read -r name target lport rport <<<"$spec"
+    IFS=: read -r name target lport rport ns <<<"$spec"
     if is_running "$name"; then state="loop running"; else state="not running"; fi
     if port_open "$lport"; then state="$state, localhost:$lport CONNECTED"; else state="$state, localhost:$lport not reachable yet"; fi
     printf '%-10s %s\n' "$name" "$state"

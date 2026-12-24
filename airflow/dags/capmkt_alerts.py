@@ -207,6 +207,22 @@ def send_alert(text: str) -> bool:
     return delivered
 
 
+def _first_text(*values) -> str | None:
+    for value in values:
+        if value:
+            return str(value)
+    return None
+
+
+def _log_link(ti, default: str) -> str:
+    """The task instance's own log URL when Airflow provides one; the DAG page otherwise."""
+    try:
+        url = getattr(ti, "log_url", None)
+    except Exception:  # noqa: BLE001 - a property that cannot be computed must not stop the alert
+        url = None
+    return url or default
+
+
 def build_failure_message(context: dict) -> str:
     ti = context.get("task_instance") or context.get("ti")
     dag = context.get("dag")
@@ -214,15 +230,24 @@ def build_failure_message(context: dict) -> str:
     task_id = getattr(ti, "task_id", None) or "?"
     try_number = getattr(ti, "try_number", None)
     run_id = context.get("run_id") or getattr(ti, "run_id", None) or "?"
-    error = redact(str(context.get("exception") or "no exception text"))[:300]
     ui = os.environ.get("AIRFLOW_UI_URL", "http://localhost:8080").rstrip("/")
+    # Airflow 3 does not put the exception in the callback context (verified on 3.1.8), earlier versions did.
+    # Use it when it is there, and otherwise say plainly that the details are in the task log.
+    raw_error = _first_text(
+        context.get("exception"), context.get("error"), context.get("reason")
+    )
+    error = (
+        redact(raw_error)[:300]
+        if raw_error
+        else "details are in the task log (link below)"
+    )
     attempt = f" (attempt {try_number})" if try_number else ""
     return (
         f"capmkt FAILED: {dag_id}\n"
         f"task: {task_id}{attempt}\n"
         f"run: {run_id}\n"
         f"error: {error}\n"
-        f"{ui}/dags/{dag_id}"
+        f"{_log_link(ti, f'{ui}/dags/{dag_id}')}"
     )
 
 
