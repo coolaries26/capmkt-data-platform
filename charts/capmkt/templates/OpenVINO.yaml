@@ -3,6 +3,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: openvino
+  namespace: {{ .Release.Namespace }}
 spec:
   replicas: 1
   selector:
@@ -15,8 +16,13 @@ spec:
     spec:
       containers:
         - name: openvino
-          image: capmkt-openvino:dev
+          image: {{ .Values.OpenVINO.image | default "capmkt-openvino:dev" }}
           imagePullPolicy: IfNotPresent
+          command: ["/bin/sh", "-c"]
+          args:
+            - |
+              python /app/ov_bench.py
+              exec sleep infinity
           securityContext:
             privileged: true # Required in WSL Kind to access /dev/dxg DirectX device
           env:
