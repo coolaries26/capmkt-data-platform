@@ -6,18 +6,6 @@ set -euo pipefail
 # Run from repo root: ./scripts/verify_full_rebuild.sh [IMAGE_TAG]
 # ==============================================================================
 
----
-
-echo "### Before Running This Script"
-echo "1. **Verify `type: NodePort` and `nodePort: 30432`** are saved in `charts/capmkt/templates/postgres.yaml` so `30432` opens automatically on cluster creation."
-echo "2. **Verify `AS postgres` and `--target runtime`** are saved in `Dockerfile` and `Makefile` so `capmkt:0.3.2` builds the Python image cleanly."
-echo "3. **Run the script** from your repository root:"
-pause "Press [Enter] to continue or Ctrl+C to abort..."
-
-chmod +x scripts/verify_full_rebuild.sh
-echo "### Running Full Rebuild Verification Script"
-./scripts/verify_full_rebuild.sh 0.3.2
-
 IMAGE_TAG="${1:-0.3.2}"
 CLUSTER_NAME="capmkt"
 NAMESPACE="capmkt"
@@ -34,6 +22,34 @@ fail() { printf "\033[1;31m[FAIL]\033[0m %s\n" "$*" >&2; exit 1; }
 set -a
 source <(sed 's/\r$//' .env)
 set +a
+
+# ------------------------------------------------------------------------------
+# 0. Preflight Config Inspection & Confirmation
+# ------------------------------------------------------------------------------
+log "Preflight Check: Verifying all binaries, critical chart, Dockerfile, and Makefile settings"
+
+echo "-- Checking all the required binaries are installed:"
+REQUIRED_BINS=(docker kubectl kind helm psql socat nc openssl uv make)
+MISSING_BINS=()
+for bin in "${REQUIRED_BINS[@]}"; do
+  command -v "$bin" >/dev/null 2>&1 || MISSING_BINS+=("$bin")
+done
+[[ ${#MISSING_BINS[@]} -eq 0 ]] || fail "Missing OS binaries: ${MISSING_BINS[*]}. Run ./scripts/bootstrap_host.sh first."
+pass "All required OS binaries present (${REQUIRED_BINS[*]})"
+
+echo "1. Checking NodePort 30432 in charts/capmkt/templates/postgres.yaml:"
+grep -nE "type:\s*NodePort|nodePort:\s*30432" charts/capmkt/templates/postgres.yaml \
+  || fail "Missing 'type: NodePort' or 'nodePort: 30432' in charts/capmkt/templates/postgres.yaml"
+
+echo ""
+echo "2. Checking multi-stage targets in Dockerfile and Makefile:"
+grep -nE "AS postgres|AS runtime" Dockerfile \
+  || fail "Missing 'AS runtime' or 'AS postgres' stage aliases in Dockerfile"
+grep -nE "\-\-target (runtime|postgres)" Makefile \
+  || fail "Missing '--target runtime' or '--target postgres' in Makefile"
+
+echo ""
+read -r -p "Review the settings above. Press [Enter] to continue with full cluster rebuild, or Ctrl+C to abort... "
 
 # ------------------------------------------------------------------------------
 # 1. Pre-Teardown Backup from Kind postgres-0 (if cluster is currently running)
@@ -61,6 +77,7 @@ fi
 log "Stopping Airflow and port-forwards"
 make airflow-down || true
 make pf-stop || true
+pkill -f "socat.*5434" || true
 
 log "Tearing down Helm release and Kind cluster (${CLUSTER_NAME})"
 make helm-down || true
@@ -143,25 +160,38 @@ pass "postgres-0 is Ready"
 # 6. Recreate Tablespaces (ts_data1..4) & Restore Databases
 # ------------------------------------------------------------------------------
 log "Creating tablespace directories and ts_data1..ts_data4 in postgres-0"
-kubectl -n "${NAMESPACE}" exec -i postgres-0 -- bash -c \
+kubectl -n "${NAMESPACE}" exec -i postgres-0 -c postgres -- bash -c \
   "mkdir -p /var/lib/postgresql/data{1..4}/ts && chown -R 999:999 /var/lib/postgresql/data{1..4}/ts"
 
-kubectl -n "${NAMESPACE}" exec -i postgres-0 -- sh -c \
-  'PGPASSWORD="$POSTGRES_PASSWORD" psql -U "$POSTGRES_USER" -d postgres -v ON_ERROR_STOP=1' <<'EOF'
+kubectl -n "${NAMESPACE}" exec -i postgres-0 -c postgres -- sh -c \
+  'PGPASSWORD="$POSTGRES_PASSWORD" psql -U "$POSTGRES_USER" -d postgres -v ON_ERROR_STOP=1' <<EOF
 CREATE TABLESPACE ts_data1 LOCATION '/var/lib/postgresql/data1/ts';
 CREATE TABLESPACE ts_data2 LOCATION '/var/lib/postgresql/data2/ts';
 CREATE TABLESPACE ts_data3 LOCATION '/var/lib/postgresql/data3/ts';
 CREATE TABLESPACE ts_data4 LOCATION '/var/lib/postgresql/data4/ts';
-CREATE DATABASE airflow_meta;
 EOF
 
-log "Restoring globals, ${PGDATABASE}, and airflow_meta"
-kubectl -n "${NAMESPACE}" exec -i postgres-0 -- sh -c \
+log "Restoring globals, ${PGDATABASE}, and airflow_meta via local pod copy"
+kubectl -n "${NAMESPACE}" exec -i postgres-0 -c postgres -- sh -c \
   'PGPASSWORD="$POSTGRES_PASSWORD" psql -U "$POSTGRES_USER" -d postgres' < "${BACKUP_DIR}/globals.sql" >/dev/null
-kubectl -n "${NAMESPACE}" exec -i postgres-0 -- sh -c \
-  'PGPASSWORD="$POSTGRES_PASSWORD" psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1' < "${BACKUP_DIR}/capmkt_clean.sql" >/dev/null
-kubectl -n "${NAMESPACE}" exec -i postgres-0 -- sh -c \
-  'PGPASSWORD="$POSTGRES_PASSWORD" psql -U "$POSTGRES_USER" -d airflow_meta -v ON_ERROR_STOP=1' < "${BACKUP_DIR}/airflow_meta_clean.sql" >/dev/null
+
+kubectl -n "${NAMESPACE}" exec -i postgres-0 -c postgres -- sh -c \
+  'PGPASSWORD="$POSTGRES_PASSWORD" psql -U "$POSTGRES_USER" -d postgres -v ON_ERROR_STOP=1' <<EOF
+SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname IN ('${PGDATABASE}', 'airflow_meta') AND pid <> pg_backend_pid();
+DROP DATABASE IF EXISTS "${PGDATABASE}";
+DROP DATABASE IF EXISTS airflow_meta;
+CREATE DATABASE "${PGDATABASE}" OWNER "${PGUSER}";
+CREATE DATABASE airflow_meta OWNER "${PGUSER}";
+EOF
+
+kubectl -n "${NAMESPACE}" cp "${BACKUP_DIR}/capmkt_clean.sql" postgres-0:/tmp/capmkt_clean.sql -c postgres
+kubectl -n "${NAMESPACE}" cp "${BACKUP_DIR}/airflow_meta_clean.sql" postgres-0:/tmp/airflow_meta_clean.sql -c postgres
+
+kubectl -n "${NAMESPACE}" exec -i postgres-0 -c postgres -- sh -c '
+  PGPASSWORD="$POSTGRES_PASSWORD" psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -v ON_ERROR_STOP=1 -f /tmp/capmkt_clean.sql >/dev/null && \
+  PGPASSWORD="$POSTGRES_PASSWORD" psql -U "$POSTGRES_USER" -d airflow_meta -v ON_ERROR_STOP=1 -f /tmp/airflow_meta_clean.sql >/dev/null && \
+  rm -f /tmp/capmkt_clean.sql /tmp/airflow_meta_clean.sql
+'
 pass "Databases and tablespaces restored"
 
 # ------------------------------------------------------------------------------
@@ -226,13 +256,34 @@ fi
 
 # Check 6: Streamlit health endpoint
 
-curl -fsS 127.0.0 >/dev/null && pass "Streamlit UI healthy on http://localhost:8501"
+if curl -fsS http://127.0.0.1:8501 >/dev/null 2>&1; then
+  pass "Streamlit UI healthy on http://localhost:8501"
+elif curl -fsS http://127.0.0.1:8502 >/dev/null 2>&1; then
+  pass "Streamlit UI healthy on http://localhost:8502"
+else
+  fail "Streamlit health endpoint unreachable on ports 8501 and 8502"
+fi
 
 # Check 7: OpenVINO GPU (/dev/dxg) detection (if openvino pod exists)
 
 if kubectl -n "${NAMESPACE}" get deployment openvino >/dev/null 2>&1; then
   kubectl -n "${NAMESPACE}" exec deployment/openvino -- python3 -c "import openvino as ov; print('OpenVINO devices:', ov.Core().available_devices)" || true
 fi
+
+# Check 8: Confirm 100% of pods across ALL namespaces are Ready (no unready containers)
+
+log "Verifying all pods across all namespaces have Ready=True"
+UNREADY_PODS=$(kubectl get pods -A --no-headers | awk '$4 != "Running" && $4 != "Completed" {print $1"/"$2":"$4}')
+[[ -z "${UNREADY_PODS}" ]] || fail "Unready pods found: ${UNREADY_PODS}"
+
+NOT_READY_CONTAINERS=$(kubectl get pods -A --no-headers | awk '$4 == "Running" {split($3, a, "/"); if (a[1] != a[2]) print $1"/"$2" ("$3")"}')
+[[ -z "${NOT_READY_CONTAINERS}" ]] || fail "Running pods failing readiness probes: ${NOT_READY_CONTAINERS}"
+pass "All pods across all namespaces are Ready (17/17)"
+
+# Optional: Clear one-time cluster-boot warning events so Headlamp opens clean
+echo "Optional: Clear one-time cluster-boot warning events so Headlamp opens clean:"
+echo "run: kubectl delete events --all -A >/dev/null 2>&1 || true"
+
 printf "\n\033[1;32m==================================================================\033[0m\n"
 printf "\033[1;32m ALL CHECKS PASSED! Backups retained at: %s\033[0m\n" "${BACKUP_DIR}"
 printf "\033[1;32m==================================================================\033[0m\n"

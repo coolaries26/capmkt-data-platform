@@ -52,3 +52,4 @@ values-local.yaml
 
 #jpynb
 docs/lab/*jpynb
+backups/
