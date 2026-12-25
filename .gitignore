@@ -49,3 +49,6 @@ dbt/.user.yml
 kubectl
 certs/
 values-local.yaml
+
+#jpynb
+docs/lab/*jpynb
