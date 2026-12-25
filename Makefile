@@ -203,3 +203,7 @@ headlamp-start:
 ## Completely remove Headlamp and RBAC resources
 headlamp-delete:
 	kubectl delete -f $(HEADLAMP_MANIFEST) --ignore-not-found
+
+## Bootstrap host :
+bootstrap-host:
+	bash scripts/bootstrap_host.sh
