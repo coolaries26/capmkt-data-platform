@@ -75,11 +75,14 @@ section "2. REPOSITORY CONTENT BY PHASE (OK = exists, NO = missing)"
         charts/capmkt/Chart.yaml charts/capmkt/values.yaml k8s/base kind-config.yaml k8s/kind-config.yaml \
         docs/lab docs/lab/debug-log.md docs/architecture.md docs/interview_notes.md .github/workflows
   echo "-- Phase 2: core pipeline"
-  paths src/capmkt_data_platform/cli.py src/capmkt_data_platform/dates.py config/datasets.yml \
+  paths src/capmkt_data_platform/calendar_cli.py src/capmkt_data_platform/dates.py \
+        src/capmkt_data_platform/trading_calendar.py config/datasets.yml \
         dbt/dbt_project.yml dbt/models/staging/stg_bhavcopy_cm.sql dbt/models/marts/core/fct_daily_prices.sql \
-        dbt/seeds/meta_columns.csv dbt/seeds/meta_dq_rules.csv scripts/sync_metadata_to_seeds.py tests
+        dbt/models/marts/core/dim_security.sql dbt/models/marts/monitoring/dq_daily_summary.sql \
+        dbt/models/marts/monitoring/dq_latest.sql \
+        dbt/seeds/meta_columns.csv dbt/seeds/meta_dq_rules.csv scripts/sync_metadata_to_seeds.py dbt/tests tests \
   echo "-- Phase 5: orchestration and CI/CD"
-  paths airflow/dags/capmkt_daily.py airflow/values.yaml airflow/helm Jenkinsfile \
+  paths airflow/dags/capmkt_daily.py airflow/dags/capmkt_alerts.py airflow/values.yaml airflow/helm Jenkinsfile \
         scripts/airflow_ctl.sh scripts/portforward.sh
   echo "-- Phase 6: capital-markets depth"
   paths dbt/snapshots/snap_security_master.yml dbt/models/intermediate/int_security_latest.sql \
