@@ -96,8 +96,8 @@ flowchart LR
 | **`socat` TCP tunnel (`5434`) vs. `kubectl port-forward`** | `kubectl port-forward` drops long-lived JDBC/SSL sessions over SPDY during large DBeaver queries; `socat` forwards raw TCP directly to Kind NodePort `30432`. | Requires `socat` installed on WSL host (automated via `scripts/bootstrap_host.sh`). |
 | **Multi-stage `Dockerfile` (`runtime` & `postgres` targets)** | Keeps Python pipeline/dashboard image (`UID 10001`) and custom Postgres 16 image (`UID 999`) defined in one repository. | Builds must explicitly pass `--target runtime` or `--target postgres` (enforced in `Makefile` and `verify_full_rebuild.sh`). |
 | **Pods configured with `ndots: 1`** | Prevents home/corporate router wildcard DNS search domains from hijacking single-label or external hostnames (`https://nseindia.com`). | Must be declared in pod specs (`KubernetesPodOperator` and Helm templates). |
-| **Airflow 3 in local WSL venv + K8s task pods** | Keeps laptop memory under the 8 GB WSL ceiling while still executing every pipeline step inside isolated Kubernetes pods (KubernetesPodOperator). | Hybrid control plane until Airflow moves into Kubernetes via Helm in Phase 5. |
-| **OpenVINO Intel UHD 620 passthrough (/dev/dxg)** | Enables GPU-accelerated inference/analytics on host integrated graphics inside Kind (p50 2.56 ms vs CPU 6.77 ms on MLP benchmark). | Requires privileged: true and WSL host mounts (/dev/dxg, /usr/lib/wsl); non-portable to cloud nodes without GPU device plugins. |
+| **Airflow 3 in local WSL `venv` + `K8s task pods`** | Keeps laptop memory under the `8 GB` WSL ceiling while still executing every pipeline step inside isolated Kubernetes pods (`KubernetesPodOperator`). | Hybrid control plane until Airflow moves into Kubernetes via Helm in Phase 5. |
+| **OpenVINO Intel UHD 620 passthrough (`/dev/dxg`)** | Enables GPU-accelerated inference/analytics on host integrated graphics inside Kind (`p50 2.56 ms` vs `CPU 6.77 ms` on MLP benchmark). | Requires `privileged: true` and WSL host mounts (`/dev/dxg`, `/usr/lib/wsl`); non-portable to cloud nodes without GPU device plugins. |
 
 
 ## 6. Operations & Disaster Recovery Automation
