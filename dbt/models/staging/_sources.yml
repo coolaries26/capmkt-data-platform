@@ -21,6 +21,15 @@ sources:
             data_tests: [not_null]
           - name: load_id
             data_tests: [not_null]
+      - name: sim_trades
+        description: Synthetic equity trades with ~2% injected breaks for reconciliation testing.
+        columns:
+          - name: trade_id
+            data_tests: [unique, not_null]
+          - name: trade_date
+            data_tests: [not_null]
+          - name: isin
+            data_tests: [not_null]
 
   - name: audit
     description: Every download and load attempt.

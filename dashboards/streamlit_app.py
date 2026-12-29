@@ -8,6 +8,7 @@ every query is wrapped and shows a hint instead of a stack trace.
 import os
 
 import pandas as pd
+import plotly.express as px
 import psycopg
 import streamlit as st
 
@@ -41,8 +42,15 @@ def safe_query(
         return pd.DataFrame()
 
 
-tab_health, tab_dq, tab_market, tab_security = st.tabs(
-    ["Ingestion health", "Data quality", "Market summary", "Securities"]
+tab_health, tab_dq, tab_market, tab_security, tab_corp_actions, tab_recon = st.tabs(
+    [
+        "Ingestion health",
+        "Data quality",
+        "Market summary",
+        "Securities",
+        "Corporate Action",
+        "Reconciliation",
+    ]
 )
 
 # ---------------------------------------------------------------- ingestion health
@@ -182,3 +190,105 @@ with tab_security:
                 "Valid-from/to are when the platform observed each version, not the exchange's effective dates."
             )
             st.dataframe(history)
+# ---------------------------------------------------------------- Corporate Action
+with tab_corp_actions:
+    st.subheader("Corporate Actions — Raw vs. Split/Bonus-Adjusted Close Price")
+
+    actions_df = safe_query(
+        "SELECT symbol, ex_date, action_type, price_factor::float AS price_factor, notes "
+        "FROM ref.corporate_actions ORDER BY ex_date DESC"
+    )
+    if not actions_df.empty:
+        st.dataframe(actions_df, use_container_width=True, hide_index=True)
+
+        symbols = actions_df["symbol"].unique().tolist()
+        selected_sym = st.selectbox("Select Symbol with Corporate Action", symbols)
+
+        adj_df = safe_query(
+            """
+            SELECT trade_date,
+                   close_price::float AS "Raw Close",
+                   close_adj::float   AS "Adjusted Close",
+                   cum_factor::float  AS cum_factor
+            FROM core.fct_daily_prices_adj
+            WHERE symbol = %s AND series = 'EQ'
+            ORDER BY trade_date
+            """,
+            params=(selected_sym,),
+        )
+
+        if not adj_df.empty:
+            fig = px.line(
+                adj_df,
+                x="trade_date",
+                y=["Raw Close", "Adjusted Close"],
+                title=f"{selected_sym} — Raw vs. Backward-Adjusted Close Price",
+                labels={
+                    "value": "Price (INR)",
+                    "trade_date": "Trade Date",
+                    "variable": "Series",
+                },
+            )
+            ex_rows = actions_df[actions_df["symbol"] == selected_sym]
+            for _, r in ex_rows.iterrows():
+                fig.add_vline(
+                    x=str(r["ex_date"]), line_dash="dash", line_color="orange"
+                )
+            st.plotly_chart(fig, use_container_width=True)
+# ---------------------------------------------------------------- Reconciliation
+with tab_recon:
+    st.subheader("Trade Reconciliation & Break Management")
+
+    kpi_df = safe_query(
+        """
+        SELECT
+            (SELECT count(*) FROM stg.stg_sim_trades) AS total_trades,
+            (SELECT count(*) FROM recon.recon_trade_breaks) AS total_breaks,
+            (SELECT coalesce(sum(gross_notional), 0)::float FROM recon.recon_trade_breaks) AS break_notional
+        """
+    )
+    if not kpi_df.empty:
+        row = kpi_df.iloc[0]
+        total_trades = int(row["total_trades"] or 0)
+        total_breaks = int(row["total_breaks"] or 0)
+        break_notional = float(row["break_notional"] or 0.0)
+        break_pct = (total_breaks / total_trades * 100) if total_trades else 0.0
+
+        c1, c2, c3, c4 = st.columns(4)
+        c1.metric("Total Trades", f"{total_trades:,}")
+        c2.metric("Total Breaks", f"{total_breaks:,}")
+        c3.metric("Break Rate", f"{break_pct:.2f}%")
+        c4.metric("Break Notional", f"₹{break_notional:,.2f}")
+
+    by_type_df = safe_query(
+        """
+        SELECT break_type,
+               sum(break_count)::int      AS breaks,
+               sum(break_notional)::float AS notional
+        FROM recon.recon_summary
+        GROUP BY break_type
+        ORDER BY breaks DESC
+        """
+    )
+    if not by_type_df.empty:
+        fig_breaks = px.bar(
+            by_type_df,
+            x="break_type",
+            y="breaks",
+            color="break_type",
+            title="Reconciliation Breaks by Category",
+        )
+        st.plotly_chart(fig_breaks, use_container_width=True)
+
+    breaks_detail_df = safe_query(
+        """
+        SELECT trade_id, trade_date, account_id, isin, symbol, side,
+               quantity, price::float AS price, low_price::float AS low_price,
+               high_price::float AS high_price, break_type
+        FROM recon.recon_trade_breaks
+        ORDER BY trade_date DESC, trade_id DESC
+        LIMIT 200
+        """
+    )
+    if not breaks_detail_df.empty:
+        st.dataframe(breaks_detail_df, use_container_width=True, hide_index=True)

@@ -93,6 +93,14 @@ calendar as (
 
     -- Any day that has a log entry is always shown (special sessions, loads on days the calendar calls closed).
     select trade_date from per_date
+),
+
+stg as (
+
+    select trade_date, count(*) as stg_rows
+    from {{ ref('stg_bhavcopy_cm') }}
+    where series <> 'T0'
+    group by trade_date
 
 ),
 
@@ -118,11 +126,13 @@ select
     coalesce(p.failed_attempts, 0) as failed_attempts,
     p.success_load_id,
     p.rows_loaded,
+    s.stg_rows,
     f.fct_rows,
     case
-        when coalesce(p.has_success, false) then (f.fct_rows is not distinct from p.rows_loaded)
+        when coalesce(p.has_success, false) then (f.fct_rows is not distinct from s.stg_rows)
     end as fct_in_sync,
     p.last_attempt_at
 from calendar c
 left join per_date p on p.trade_date = c.trade_date
+left join stg s      on s.trade_date = c.trade_date
 left join fct f      on f.trade_date = c.trade_date

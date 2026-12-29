@@ -49,6 +49,32 @@ models:
       - name: securities
         data_tests: [not_null]
 
+  - name: fct_daily_prices_adj
+    description: Daily equity prices adjusted backward for stock splits and bonus issues.
+    columns:
+      - name: price_key
+        data_tests: [unique, not_null]
+      - name: trade_date
+        data_tests: [not_null]
+      - name: symbol
+        data_tests: [not_null]
+      - name: cum_factor
+        data_tests: [not_null]
+      - name: close_adj
+        data_tests: [not_null]
+
+  - name: fct_positions
+    description: Cumulative net position per account and ISIN computed from clean reconciled trades.
+    columns:
+      - name: trade_date
+        data_tests: [not_null]
+      - name: account_id
+        data_tests: [not_null]
+      - name: isin
+        data_tests: [not_null]
+      - name: cumulative_qty
+        data_tests: [not_null]
+
 unit_tests:
   - name: fct_daily_prices_metrics
     description: Return, range and VWAP are computed from the staged prices.
