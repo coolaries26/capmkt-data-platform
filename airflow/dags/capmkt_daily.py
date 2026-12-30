@@ -118,14 +118,28 @@ with DAG(
         skip_on_exit_code=99,
     )
 
-    # 3. Seeds, models, snapshot and ALL tests; the test results are stored in monitoring.dq_test_results.
+    # 3. Generate synthetic trades for RUN_DATE with ~2% controlled breaks
+    generate_trades = pod_step(
+        "generate_trades",
+        arguments=[
+            "generate-trades",
+            "--batch-id",
+            f"daily-{RUN_DATE}",
+            "--trade-date",
+            RUN_DATE,
+            "--trades-per-day",
+            "50",
+        ],
+    )
+
+    # 4. Seeds, models, snapshot and ALL tests; the test results are stored in monitoring.dq_test_results.
     dbt_build = pod_step(
         "dbt_build",
         cmds=["dbt"],
         arguments=["build", "--project-dir", "dbt"],
     )
 
-    # 4. Fold what was observed (loads, and days with no file) back into ref.trading_calendar. It also runs after a
+    # 5. Fold what was observed (loads, and days with no file) back into ref.trading_calendar. It also runs after a
     #    skipped day (none_failed), because a no-file day on an unlisted date is exactly what it must learn from.
     refresh_calendar = pod_step(
         "refresh_calendar",
@@ -133,4 +147,5 @@ with DAG(
         trigger_rule="none_failed",
     )
 
-    check_trading_day >> ingest >> dbt_build >> refresh_calendar
+check_trading_day >> ingest >> generate_trades >> dbt_build >> refresh_calendar
+# check_trading_day >> ingest >> dbt_build >> refresh_calendar

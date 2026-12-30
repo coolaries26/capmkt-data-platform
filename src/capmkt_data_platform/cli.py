@@ -393,6 +393,61 @@ def load_sample() -> None:
     typer.echo(f"loaded {len(rows)} sample rows, load_id={load_id}")
 
 
+@app.command("generate-trades")
+def generate_trades_cmd(
+    batch_id: Annotated[
+        str, typer.Option("--batch-id", help="Batch identifier for idempotent reload")
+    ] = "sim-v1",
+    trade_date: Annotated[
+        str | None,
+        typer.Option(
+            "--trade-date",
+            help="Optional single date (YYYY-MM-DD, 'today', 'yesterday')",
+        ),
+    ] = None,
+    trades_per_day: Annotated[
+        int,
+        typer.Option(
+            "--trades-per-day", help="Synthetic trades sampled per trading day"
+        ),
+    ] = 50,
+    break_rate: Annotated[
+        float,
+        typer.Option(
+            "--break-rate", help="Fraction of trades with injected breaks (0.02 = 2%)"
+        ),
+    ] = 0.02,
+    seed: Annotated[
+        int, typer.Option("--seed", help="Random seed for reproducibility")
+    ] = 42,
+) -> None:
+    """Generate synthetic trades in raw.sim_trades with controlled reconciliation breaks."""
+    from capmkt_data_platform.sim.generate_trades import generate_sim_trades
+
+    target_date = _parse_day(trade_date) if trade_date else None
+    settings = get_settings()
+    conn = None
+    try:
+        conn = connect(settings)
+        stats = generate_sim_trades(
+            conn,
+            batch_id=batch_id,
+            trade_date=target_date,
+            trades_per_day=trades_per_day,
+            break_rate=break_rate,
+            seed=seed,
+        )
+    except (psycopg.Error, RuntimeError) as exc:
+        log.error("generate-trades failed: %s", exc)
+        raise typer.Exit(EXIT_FAILED) from exc
+    finally:
+        if conn is not None:
+            conn.close()
+
+    _emit({"batch_id": batch_id, "trade_date": target_date, **stats})
+    raise typer.Exit(EXIT_OK)
+
+
 from capmkt_data_platform.calendar_cli import register
 
 register(app)

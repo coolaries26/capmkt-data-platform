@@ -62,3 +62,4 @@ select
     load_id,
     loaded_at
 from src
+where series <> 'T0'

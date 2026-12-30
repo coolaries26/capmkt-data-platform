@@ -52,3 +52,19 @@ CREATE TABLE raw.sim_trades (
     created_at      timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX ix_simtrades_isin_date ON raw.sim_trades (isin, trade_date);
+-- corporate action
+CREATE TABLE IF NOT EXISTS raw.sim_trades (
+    trade_id        bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    generated_batch text          NOT NULL,
+    trade_date      date          NOT NULL,
+    account_id      text          NOT NULL,
+    isin            text          NOT NULL,
+    side            char(1)       NOT NULL CHECK (side IN ('B', 'S')),
+    quantity        bigint        NOT NULL,
+    price           numeric(14,4) NOT NULL,
+    created_at      timestamptz   NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS ix_simtrades_isin_date ON raw.sim_trades (isin, trade_date);
+GRANT SELECT, INSERT, UPDATE, DELETE ON raw.sim_trades TO capmkt;
+

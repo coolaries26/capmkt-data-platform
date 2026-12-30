@@ -1,0 +1,7 @@
+symbol,ex_date,action_type,price_factor,notes
+SBCL,2026-12-24,BONUS_2_1,0.333333,Real 2:1 bonus / 3x share factor (observed 0.3307)
+CHOICEIN,2026-12-18,BONUS_1_1,0.500000,Real 1:1 bonus adjustment (observed 0.5053)
+INTERARCH,2026-11-30,SPLIT_10_2,0.200000,Real 5:1 face value split (observed 0.2002)
+JSWDULUX,2026-10-22,SPLIT_10_1,0.100000,Real 10:1 face value split (observed 0.1009)
+MOLDTKPAC,2026-10-09,SPLIT_2_1,0.500000,Real 2:1 split / bonus adjustment (observed 0.5005)
+BLSE,2026-10-06,BONUS_1_1,0.500000,Real 1:1 bonus adjustment (observed 0.5042)

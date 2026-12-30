@@ -38,3 +38,25 @@ seeds:
           - accepted_values:
               arguments:
                 values: [error, warn]
+  - name: corporate_actions
+    description: Corporate actions (splits and bonuses) with backward price adjustment factors.
+    config:
+      column_types:
+        symbol: text
+        ex_date: date
+        action_type: text
+        price_factor: numeric(12,6)
+        notes: text
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [symbol, ex_date]
+    columns:
+      - name: symbol
+        data_tests: [not_null]
+      - name: ex_date
+        data_tests: [not_null]
+      - name: action_type
+        data_tests: [not_null]
+      - name: price_factor
+        data_tests: [not_null]

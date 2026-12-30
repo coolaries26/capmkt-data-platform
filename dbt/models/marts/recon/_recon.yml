@@ -1,0 +1,30 @@
+version: 2
+
+models:
+  - name: recon_trade_breaks
+    description: Synthetic trades failing calendar, ISIN/price existence, quantity, or intraday price range checks.
+    columns:
+      - name: trade_id
+        data_tests: [unique, not_null]
+      - name: trade_date
+        data_tests: [not_null]
+      - name: break_type
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values:
+                  - NON_TRADING_DAY
+                  - UNKNOWN_ISIN_OR_NO_PRICE
+                  - INVALID_QUANTITY
+                  - PRICE_OUTSIDE_DAY_RANGE
+
+  - name: recon_summary
+    description: Daily count and notional value of trade reconciliation breaks grouped by break_type.
+    columns:
+      - name: trade_date
+        data_tests: [not_null]
+      - name: break_type
+        data_tests: [not_null]
+      - name: break_count
+        data_tests: [not_null]
