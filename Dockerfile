@@ -15,7 +15,8 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 # Project layer: rebuilt on every source change
 COPY . /app
 RUN --mount=type=cache,target=/root/.cache/uv \
-    uv sync --locked --no-dev --group dashboard
+    uv sync --locked --no-dev --group dashboard \
+    uv run dbt deps --project-dir dbt
 
 
 FROM python:3.11-slim-bookworm AS runtime
