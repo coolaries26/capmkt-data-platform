@@ -457,9 +457,9 @@ brings up the whole stack from an empty machine, and you can explain every line 
 
 - [x] SCD Type 2 security master (`snap_security_master`, `dim_security`), `daily_market_summary`, and `ingestion_health` marts
 - [x] Streamlit dashboard connected to hardened Cluster Postgres (`PGSSLMODE=require`)
-- [ ] DQ summary and ingestion-health mart; Streamlit pages for health, prices (raw vs adjusted) and breaks
+- [X] DQ summary and ingestion-health mart; Streamlit pages for health, prices (raw vs adjusted) and breaks
 - [ ] Second dataset onboarded through `datasets.yml` only; one web-scraping source (polite, rate-limited, terms checked)
-- [ ] Architecture doc, interview notes, CI badge, tag `v1.0.0`
+- [X] Architecture doc, interview notes, CI badge, tag `v1.0.0`
 
 ## 7. Progress Tracker
 
@@ -469,7 +469,7 @@ brings up the whole stack from an empty machine, and you can explain every line 
 | **1. Containers & K8s** | 19 Nov – 2 Dec | **Done** (95%) | `v0.2.0` | Multi-stage Docker, 3-node Kind, Helm chart, hardened PG 16 StatefulSet (`ts_data1–4`, TLSv1.2+), Headlamp, `socat` tunnels, `bootstrap_host.sh`, `verify_full_rebuild.sh` |
 | **2. Core Pipeline** | 3 – 16 Dec | **Done** | `v0.3.0` / `0.3.2` | NSE UDiFF client, metadata-driven staging & DQ tests, `fct_daily_prices`, 2025/2026 backfill, 123 unit tests + CI |
 | **5. Orchestration & CI** | 14 – 27 Jan | **In Progress** | `v0.3.2` | Airflow 3.1.8 `KubernetesPodOperator` DAG + multi-channel alerts + GitHub Actions CI/GHCR (`Airflow-on-K8s` & `Jenkinsfile` remaining) |
-| **6. Capital-Markets Depth** | 28 Jan – 10 Feb | **In Progress** | — | SCD2 `snap_security_master`, `dim_security`, `ingestion_health`, Streamlit UI (`corp actions`, `recon`, & `2nd dataset` remaining) |
+| **6. Capital-Markets Depth** | 28 Jan – 10 Feb | **In Progress** | — | SCD2 `snap_security_master`, `dim_security`, `ingestion_health`, Streamlit UI (`corp actions`, `recon`, & `2nd dataset` **In progress**) |
 | **3. AWS** | 17 – 30 Dec | **Next** | `v0.4.0` | Terraform + LocalStack S3/IAM/Secrets Manager validation → live AWS OIDC & ECS Fargate sprint |
 | **4. Snowflake** | 31 Dec – 13 Jan | **Planned** | `v0.5.0` | RBAC, external stages, `dbt-snowflake` `adapter.dispatch`, dynamic tables, masking policies |
 
