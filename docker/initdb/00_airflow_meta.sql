@@ -1,4 +1,4 @@
--- Create role if not exist
+-- Create role if not exist initial setup / creating dbt from clean db
 DO $do$
 BEGIN
     IF NOT EXISTS (
