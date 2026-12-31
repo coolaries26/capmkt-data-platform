@@ -5,7 +5,7 @@
   Deliberately NO date columns here: a column that changes every day (like "last seen") would make
   every row look changed on every run. Dates live in dim_security instead.
 -#}
-
+-- depends_on: {{ ref('stg_bhavcopy_cm') }}
 select distinct on (symbol, series)
     md5(symbol || '|' || series) as security_key,
     symbol,
