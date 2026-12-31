@@ -1,3 +1,4 @@
+ -- depends_on: {{ ref('fct_daily_prices') }}
 {{ config(materialized='view') }}
 
 with prices as (
