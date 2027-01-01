@@ -76,7 +76,10 @@ class InvalidFileError(NseError):
 # Pure helpers
 # ----------------------------------------------------------------------------
 def build_url(url_template: str, trade_date: date) -> str:
-    return url_template.format(yyyymmdd=trade_date.strftime("%Y%m%d"))
+    return url_template.format(
+        yyyymmdd=trade_date.strftime("%Y%m%d"),
+        ddmmyyyy=trade_date.strftime("%d%m%Y"),
+    )
 
 
 def iter_days(
@@ -127,6 +130,29 @@ def read_csv_member(zip_path: Path) -> bytes:
     name = validate_zip(content)
     with zipfile.ZipFile(io.BytesIO(content)) as zf:
         return zf.read(name)
+
+
+def validate_csv(content: bytes) -> None:
+    """Ensure bytes look like a non-empty CSV rather than an HTML error page."""
+    head = content[:512].lstrip().lower()
+    if not head or head.startswith((b"<!doctype", b"<html")):
+        raise InvalidFileError("content is HTML or empty, not a valid CSV")
+
+
+def validate_landed_file(content: bytes, file_format: str = "zip") -> None:
+    if file_format == "csv":
+        validate_csv(content)
+    else:
+        validate_zip(content)
+
+
+def read_payload_bytes(path: Path, file_format: str = "zip") -> bytes:
+    """Return raw CSV bytes from either a landed .zip or a landed .csv file."""
+    if file_format == "csv":
+        content = path.read_bytes()
+        validate_csv(content)
+        return content
+    return read_csv_member(path)
 
 
 def _sha256(content: bytes) -> str:
@@ -246,6 +272,7 @@ class NseClient:
         dataset: str,
         url_template: str,
         trade_date: date,
+        file_format: str = "zip",
         *,
         force: bool = False,
     ) -> DownloadResult:
@@ -261,7 +288,7 @@ class NseClient:
         if path.exists() and not force:
             try:
                 content = path.read_bytes()
-                validate_zip(content)
+                validate_landed_file(content, file_format)
                 log.info("[%s] cached: %s", trade_date, path)
                 return result(
                     CACHED, path=path, size_bytes=len(content), sha256=_sha256(content)
@@ -274,7 +301,7 @@ class NseClient:
         # 2) download and validate
         try:
             content = self.fetch(url)
-            validate_zip(content)
+            validate_landed_file(content, file_format)
         except NoFileError as exc:
             log.info("[%s] no file: %s", trade_date, exc)
             return result(NO_FILE, http_status=exc.http_status, error=str(exc))
@@ -299,6 +326,7 @@ class NseClient:
         url_template: str,
         start: date,
         end: date,
+        file_format: str = "zip",
         *,
         pause: float = 1.0,
         force: bool = False,
@@ -306,7 +334,9 @@ class NseClient:
     ) -> list[DownloadResult]:
         results: list[DownloadResult] = []
         for day in iter_days(start, end, include_weekends=include_weekends):
-            res = self.download_day(dataset, url_template, day, force=force)
+            res = self.download_day(
+                dataset, url_template, day, file_format, force=force
+            )
             results.append(res)
             if res.status != CACHED and pause > 0:
                 self._sleep(pause + random.uniform(0, pause / 2))  # be polite to NSE

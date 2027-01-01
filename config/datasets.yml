@@ -49,3 +49,31 @@ datasets:
       - {name: positive_close,     expr: "close_price > 0",                                                   severity: error}
       - {name: non_negative_qty,   expr: "total_traded_qty >= 0",                                             severity: error}
       - {name: isin_format,        expr: "isin is null or isin ~ '^[A-Z]{2}[A-Z0-9]{9}[0-9]$'",               severity: warn}
+
+  sec_bhavdata_full:
+    description: NSE Capital Market securities bhavcopy with deliverable volume and percentage
+    url_template: "https://nsearchives.nseindia.com/products/content/sec_bhavdata_full_{ddmmyyyy}.csv"
+    file_format: csv
+    date_format: "%d-%b-%Y"
+    target_table: raw.sec_bhavdata_full
+    natural_key: [trade_date, symbol, series]
+    columns:
+      - {source: SYMBOL,       target: symbol,             type: text,    in_staging: true, transform: "upper(btrim(symbol))"}
+      - {source: SERIES,       target: series,             type: text,    in_staging: true, transform: "upper(btrim(series))"}
+      - {source: DATE1,        target: trade_date,         type: date,    in_staging: true, transform: ""}
+      - {source: PREV_CLOSE,   target: prev_close_price,   type: numeric, in_staging: true, transform: ""}
+      - {source: OPEN_PRICE,   target: open_price,         type: numeric, in_staging: true, transform: ""}
+      - {source: HIGH_PRICE,   target: high_price,         type: numeric, in_staging: true, transform: ""}
+      - {source: LOW_PRICE,    target: low_price,          type: numeric, in_staging: true, transform: ""}
+      - {source: LAST_PRICE,   target: last_price,         type: numeric, in_staging: true, transform: ""}
+      - {source: CLOSE_PRICE,  target: close_price,        type: numeric, in_staging: true, transform: ""}
+      - {source: AVG_PRICE,    target: vwap,               type: numeric, in_staging: true, transform: ""}
+      - {source: TTL_TRD_QNTY, target: total_traded_qty,   type: bigint,  in_staging: true, transform: ""}
+      - {source: TURNOVER_LACS,target: turnover_lacs,      type: numeric, in_staging: true, transform: ""}
+      - {source: NO_OF_TRADES, target: total_trades,       type: bigint,  in_staging: true, transform: ""}
+      - {source: DELIV_QTY,    target: deliverable_qty,    type: bigint,  in_staging: true, transform: ""}
+      - {source: DELIV_PER,    target: deliverable_pct,    type: numeric, in_staging: true, transform: ""}
+    dq_rules:
+      - {name: deliv_pct_range,    expr: "deliverable_pct is null or (deliverable_pct between 0 and 100)", severity: error}
+      - {name: deliv_le_traded,    expr: "deliverable_qty is null or deliverable_qty <= total_traded_qty", severity: error}
+      - {name: positive_close_del, expr: "close_price > 0",                                                  severity: error}

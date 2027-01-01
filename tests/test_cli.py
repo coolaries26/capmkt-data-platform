@@ -25,11 +25,13 @@ class FakeClient:
         self.results = results
         self.calls: list[tuple] = []
 
-    def download_day(self, dataset, url_template, trade_date, force=False):
+    def download_day(
+        self, dataset, url_template, trade_date, file_format="zip", force=False
+    ):
         self.calls.append((dataset, url_template, trade_date, force))
         return self.results[0]
 
-    def backfill(self, dataset, url_template, start, end, **kwargs):
+    def backfill(self, dataset, url_template, start, end, *args, **kwargs):
         self.calls.append((dataset, start, end, kwargs))
         return self.results
 
@@ -49,7 +51,17 @@ def last_json(output: str) -> dict:
 def config(tmp_path, monkeypatch):
     cfg = tmp_path / "datasets.yml"
     cfg.write_text(
-        'datasets:\n  bhavcopy_cm:\n    url_template: "https://x/Bhav_{yyyymmdd}.csv.zip"\n',
+        "datasets:\n"
+        "  bhavcopy_cm:\n"
+        '    url_template: "https://x/Bhav_{yyyymmdd}.csv.zip"\n'
+        '    file_format: "zip"\n'
+        "  sec_bhavdata_full:\n"
+        '    url_template: "https://nsearchives.nseindia.com/products/content/sec_bhavdata_full_{ddmmyyyy}.csv"\n'
+        '    file_format: "csv"\n'
+        '    target_table: "raw.sec_bhavdata_full"\n'
+        "    columns:\n"
+        "      - {source: SYMBOL, target: symbol, type: text}\n"
+        "      - {source: DATE1, target: trade_date, type: date}\n",
         encoding="utf-8",
     )
     monkeypatch.setenv("DATASETS_FILE", str(cfg))
@@ -150,3 +162,18 @@ def test_backfill_passes_include_weekends_flag(monkeypatch):
         ],
     )
     assert fake.calls[0][3]["include_weekends"] is True
+
+
+# test for sec_bhavdata_full
+def test_download_sec_bhavdata_full_passes_csv_format_and_ddmmyyyy_url(monkeypatch):
+    fake = use_client(monkeypatch, DOWNLOADED)
+    res = runner.invoke(
+        cli.app,
+        ["download", "--dataset", "sec_bhavdata_full", "--date", "2026-12-30"],
+    )
+    assert res.exit_code == 0
+    dataset, template, trade_date, _force = fake.calls[0]
+    assert dataset == "sec_bhavdata_full"
+    assert trade_date == date(2026, 12, 30)
+    assert "{ddmmyyyy}" in template
+    assert template.endswith(".csv")

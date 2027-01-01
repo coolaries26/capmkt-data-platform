@@ -30,6 +30,15 @@ sources:
             data_tests: [not_null]
           - name: isin
             data_tests: [not_null]
+      - name: sec_bhavdata_full
+        description: NSE securities bhavcopy with deliverable quantity and percentage.
+        columns:
+          - name: trade_date
+            data_tests: [not_null]
+          - name: symbol
+            data_tests: [not_null]
+          - name: series
+            data_tests: [not_null]
 
   - name: audit
     description: Every download and load attempt.
@@ -40,3 +49,4 @@ sources:
         columns:
           - name: load_id
             data_tests: [unique, not_null]
+
