@@ -9,6 +9,17 @@ BEGIN
     END IF;
 END
 $do$;
+DO $do$
+BEGIN
+    IF NOT EXISTS (
+        SELECT FROM pg_catalog.pg_roles WHERE rolname = 'ci'
+    ) THEN
+        CREATE ROLE ci with password 'ci';
+        ALTER ROLE ci WITH SUPERUSER INHERIT CREATEROLE CREATEDB LOGIN REPLICATION ;
+    END IF;
+END
+$do$;
+
 
 -- Create application database
 CREATE DATABASE capmkt       OWNER capmkt;
