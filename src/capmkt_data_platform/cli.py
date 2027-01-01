@@ -46,7 +46,7 @@ from capmkt_data_platform.ingest.nse_client import (
     NseClient,
     NseError,
     iter_weekdays,
-    read_csv_member,
+    read_payload_bytes,
 )
 from capmkt_data_platform.ingest.parser import ParseError, parse_bhavcopy
 from capmkt_data_platform.logging_config import configure_logging
@@ -114,7 +114,7 @@ def main(
 
 @app.command()
 def parse(
-    zip_file: Annotated[Path, typer.Argument(help="Landed bhavcopy zip")],
+    zip_file: Annotated[Path, typer.Argument(help="Landed bhavcopy zip or csv")],
     trade_date: Annotated[datetime, typer.Option("--date", formats=[DATE_FORMAT])],
     dataset: Annotated[str, typer.Option("--dataset")] = "bhavcopy_cm",
 ) -> None:
@@ -122,7 +122,9 @@ def parse(
     settings = get_settings()
     try:
         cfg = load_dataset(settings.datasets_file, dataset)
-        parsed = parse_bhavcopy(read_csv_member(zip_file), cfg, trade_date.date())
+        file_format = cfg.get("file_format", "zip")
+        raw_csv = read_payload_bytes(zip_file, file_format)
+        parsed = parse_bhavcopy(raw_csv, cfg, trade_date.date())
     except (MetadataError, ParseError, NseError) as exc:
         log.error("%s", exc)
         raise typer.Exit(EXIT_FAILED) from exc
@@ -197,11 +199,13 @@ def backfill(
         raise typer.Exit(EXIT_FAILED) from exc
 
     client = build_client(settings)
+    file_format = cfg.get("file_format", "zip")
     results = client.backfill(
         dataset,
         cfg["url_template"],
         start.date(),
         end.date(),
+        file_format,
         pause=settings.request_pause_seconds if pause is None else pause,
         force=force,
         include_weekends=include_weekends,
@@ -222,8 +226,9 @@ def _ingest_one(
     force: bool = False,
 ) -> tuple[int, dict]:
     """Download (if needed) and load one trade date. Returns (exit_code, json_payload)."""
+    file_format = cfg.get("file_format", "zip")
     download_res = (client or build_client(settings)).download_day(
-        dataset, cfg["url_template"], day, force=force
+        dataset, cfg["url_template"], day, file_format, force=force
     )
 
     audit_conn = data_conn = None

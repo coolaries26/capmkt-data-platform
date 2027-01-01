@@ -28,7 +28,9 @@ class FakeClient:
     def __init__(self, result: DownloadResult) -> None:
         self.result = result
 
-    def download_day(self, dataset, url_template, trade_date, force=False):
+    def download_day(
+        self, dataset, url_template, trade_date, file_format="zip", force=False
+    ):
         return self.result
 
 

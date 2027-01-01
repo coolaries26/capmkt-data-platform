@@ -30,7 +30,7 @@ from capmkt_data_platform.ingest.nse_client import (
     NO_FILE,
     DownloadResult,
     NseError,
-    read_csv_member,
+    read_payload_bytes,
 )
 from capmkt_data_platform.ingest.parser import ParsedFile, ParseError, parse_bhavcopy
 
@@ -201,9 +201,9 @@ def load_day(
         "[%s] load %d started (%s)", download.trade_date, load_id, download.path.name
     )
     try:
-        parsed = parse_bhavcopy(
-            read_csv_member(download.path), cfg, download.trade_date
-        )
+        # to cover sec_full_data now cover both .csv and .zip files:
+        raw_csv = read_payload_bytes(download.path, cfg.get("file_format", "zip"))
+        parsed = parse_bhavcopy(raw_csv, cfg, download.trade_date)
         loaded = _replace_day(
             data_conn, table, dataset, download.trade_date, load_id, parsed
         )

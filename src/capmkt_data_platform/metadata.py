@@ -7,7 +7,7 @@ from typing import Any
 
 import yaml
 
-URL_PLACEHOLDER = "{yyyymmdd}"
+# URL_PLACEHOLDER = '("{yyyymmdd}", "{ddmmyyyy}"))'
 
 
 class MetadataError(Exception):
@@ -27,8 +27,12 @@ def load_dataset(path: Path, name: str) -> dict[str, Any]:
         raise MetadataError(f"dataset '{name}' not found in {path}") from exc
 
     template = cfg.get("url_template") if isinstance(cfg, dict) else None
-    if not template or URL_PLACEHOLDER not in template:
+    #    if not template or URL_PLACEHOLDER not in template:
+    #        raise MetadataError(
+    #            f"dataset '{name}' needs a url_template containing {URL_PLACEHOLDER}"
+    #        )
+    if not any(token in template for token in ("{yyyymmdd}", "{ddmmyyyy}")):
         raise MetadataError(
-            f"dataset '{name}' needs a url_template containing {URL_PLACEHOLDER}"
+            f"dataset '{name}' needs a url_template containing {{yyyymmdd}} or {{ddmmyyyy}}"
         )
     return cfg

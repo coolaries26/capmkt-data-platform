@@ -118,11 +118,27 @@ def parse_bhavcopy(
 
     # ---- read and check the shape ------------------------------------------------
     df = _read_csv(csv_bytes)
+    # Strip whitespace from CSV headers
+    df.columns = [c.strip() for c in df.columns]
     _check_header(list(df.columns), sources, list(cfg.get("ignored_columns", [])))
 
     # keep mapped columns in YAML order; trim whitespace (blank handling comes later)
     df = df[sources].apply(lambda s: s.str.strip())
 
+    # Normalize NSE '-' null placeholders and DD-Mon-YYYY date format
+    date_format = cfg.get("date_format", DATE_FORMAT)
+    for c in columns_cfg:
+        src = c["source"]
+        if c["type"] in ("numeric", "bigint"):
+            df[src] = df[src].replace("-", "")
+        elif c["type"] == "date" and date_format != DATE_FORMAT:
+            non_empty = df[src].ne("")
+            parsed_dates = pd.to_datetime(
+                df.loc[non_empty, src], format=date_format, errors="coerce"
+            )
+            df.loc[non_empty & parsed_dates.notna(), src] = (
+                parsed_dates.dropna().dt.strftime(DATE_FORMAT)
+            )
     # ---- validate values; collect every problem --------------------------------
     problems: list[str] = []
     for c in columns_cfg:

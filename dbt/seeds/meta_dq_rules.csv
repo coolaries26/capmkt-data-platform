@@ -4,3 +4,6 @@ bhavcopy_cm,close_within_range,series = 'T0' or close_price between low_price an
 bhavcopy_cm,positive_close,close_price > 0,error
 bhavcopy_cm,non_negative_qty,total_traded_qty >= 0,error
 bhavcopy_cm,isin_format,isin is null or isin ~ '^[A-Z]{2}[A-Z0-9]{9}[0-9]$',warn
+sec_bhavdata_full,deliv_pct_range,deliverable_pct is null or (deliverable_pct between 0 and 100),error
+sec_bhavdata_full,deliv_le_traded,deliverable_qty is null or deliverable_qty <= total_traded_qty,error
+sec_bhavdata_full,positive_close_del,close_price > 0,error
