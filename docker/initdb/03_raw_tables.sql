@@ -98,3 +98,34 @@ FOR EACH ROW EXECUTE FUNCTION raw.block_update();
 
 GRANT SELECT, INSERT, DELETE ON raw.sec_bhavdata_full TO capmkt;
 
+-- Create table sec_bhavdata_full
+CREATE TABLE IF NOT EXISTS raw.sec_bhavdata_full (
+    load_id            bigint        NOT NULL REFERENCES audit.ingestion_log(load_id),
+    trade_date         date          NOT NULL,
+    symbol             text          NOT NULL,
+    series             text          NOT NULL,
+    prev_close_price   numeric(14,4),
+    open_price         numeric(14,4),
+    high_price         numeric(14,4),
+    low_price          numeric(14,4),
+    last_price         numeric(14,4),
+    close_price        numeric(14,4),
+    vwap               numeric(14,4),
+    total_traded_qty   bigint,
+    turnover_lacs      numeric(20,4),
+    total_trades       bigint,
+    deliverable_qty    bigint,
+    deliverable_pct    numeric(8,4),
+    loaded_at          timestamptz   NOT NULL DEFAULT now(),
+    PRIMARY KEY (trade_date, symbol, series)
+) TABLESPACE ts_data2;
+
+CREATE INDEX IF NOT EXISTS ix_sec_bhav_symbol_date
+    ON raw.sec_bhavdata_full (symbol, trade_date DESC) TABLESPACE ts_data3;
+
+CREATE TRIGGER trg_sec_bhavdata_block_update
+BEFORE UPDATE ON raw.sec_bhavdata_full
+FOR EACH ROW EXECUTE FUNCTION raw.block_update();
+
+GRANT SELECT, INSERT, DELETE ON raw.sec_bhavdata_full TO capmkt;
+
