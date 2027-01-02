@@ -42,14 +42,23 @@ def safe_query(
         return pd.DataFrame()
 
 
-tab_health, tab_dq, tab_market, tab_security, tab_corp_actions, tab_recon = st.tabs(
+(
+    tab_market,
+    tab_symbol,
+    tab_health,
+    tab_dq,
+    tab_corp_actions,
+    tab_recon,
+    tab_delivery,
+) = st.tabs(
     [
-        "Ingestion health",
-        "Data quality",
-        "Market summary",
-        "Securities",
+        "Market Overview",
+        "Symbol Drill-Down",
+        "Ingestion Health",
+        "Data Quality",
         "Corporate Action",
         "Reconciliation",
+        "Delivery Analytics",
     ]
 )
 
@@ -155,7 +164,7 @@ with tab_market:
             st.dataframe(summary.sort_values("trade_date", ascending=False))
 
 # ---------------------------------------------------------------- securities
-with tab_security:
+with tab_symbol:
     securities = safe_query(
         "select symbol, series, instrument_name from core.dim_security order by symbol, series"
     )
@@ -292,3 +301,105 @@ with tab_recon:
     )
     if not breaks_detail_df.empty:
         st.dataframe(breaks_detail_df, use_container_width=True, hide_index=True)
+# ---------------------------------------------------------------- Delivery Analytics
+with tab_delivery:
+    st.subheader("Institutional Delivery Analytics (EQ Segment)")
+
+    deliv_dates_df = safe_query(
+        "SELECT DISTINCT trade_date FROM core.fct_daily_delivery ORDER BY trade_date DESC"
+    )
+    if deliv_dates_df.empty:
+        st.info(
+            "No delivery data loaded yet. Run `ingest --dataset sec_bhavdata_full` and `dbt build`."
+        )
+    else:
+        available_dates = deliv_dates_df["trade_date"].tolist()
+        selected_deliv_date = st.selectbox(
+            "Select Trade Date", available_dates, key="deliv_date"
+        )
+
+        summary_df = safe_query(
+            """
+            SELECT
+                count(*)::int AS eq_symbols,
+                coalesce(sum(deliverable_turnover_est), 0)::float / 1e7 AS total_deliv_cr,
+                coalesce(sum(total_traded_value), 0)::float / 1e7       AS total_traded_cr,
+                coalesce(avg(deliverable_pct), 0)::float                AS avg_deliv_pct
+            FROM core.fct_daily_delivery
+            WHERE trade_date = %s
+            """,
+            params=(selected_deliv_date,),
+        )
+
+        if not summary_df.empty:
+            s = summary_df.iloc[0]
+            traded_cr = float(s["total_traded_cr"] or 0.0)
+            deliv_cr = float(s["total_deliv_cr"] or 0.0)
+            value_weighted_pct = (deliv_cr / traded_cr * 100) if traded_cr > 0 else 0.0
+
+            c1, c2, c3, c4 = st.columns(4)
+            c1.metric("EQ Symbols", f"{int(s['eq_symbols']):,}")
+            c2.metric("Est. Delivery Turnover", f"₹{deliv_cr:,.2f} Cr")
+            c3.metric("Value-Weighted Delivery %", f"{value_weighted_pct:.2f}%")
+            c4.metric(
+                "Equal-Weighted Avg Delivery %", f"{float(s['avg_deliv_pct']):.2f}%"
+            )
+
+        top_deliv_df = safe_query(
+            """
+            SELECT
+                symbol,
+                close_price::float                   AS close_price,
+                vwap::float                          AS vwap,
+                total_traded_qty::bigint             AS total_traded_qty,
+                deliverable_qty::bigint              AS deliverable_qty,
+                deliverable_pct::float               AS deliverable_pct,
+                (deliverable_turnover_est / 1e7)::float AS deliv_turnover_cr
+            FROM core.fct_daily_delivery
+            WHERE trade_date = %s
+            ORDER BY deliverable_turnover_est DESC NULLS LAST
+            LIMIT 15
+            """,
+            params=(selected_deliv_date,),
+        )
+
+        if not top_deliv_df.empty:
+            fig_deliv = px.bar(
+                top_deliv_df,
+                x="symbol",
+                y="deliv_turnover_cr",
+                color="deliverable_pct",
+                color_continuous_scale="Blues",
+                title=f"Top 15 EQ Stocks by Deliverable Turnover (₹ Cr) — {selected_deliv_date}",
+                labels={
+                    "symbol": "Symbol",
+                    "deliv_turnover_cr": "Est. Delivery Turnover (₹ Cr)",
+                    "deliverable_pct": "Delivery %",
+                },
+            )
+            st.plotly_chart(fig_deliv, use_container_width=True)
+
+        min_pct = st.slider(
+            "Minimum Delivery % Filter", min_value=0, max_value=100, value=50
+        )
+        filtered_deliv_df = safe_query(
+            """
+            SELECT
+                symbol,
+                isin,
+                close_price::float                      AS close_price,
+                vwap::float                             AS vwap,
+                total_traded_qty                        AS traded_qty,
+                deliverable_qty                         AS delivery_qty,
+                deliverable_pct::float                  AS delivery_pct,
+                round((deliverable_turnover_est / 1e7)::numeric, 2)::float AS deliv_turnover_cr
+            FROM core.fct_daily_delivery
+            WHERE trade_date = %s
+              AND deliverable_pct >= %s
+            ORDER BY deliverable_turnover_est DESC NULLS LAST
+            LIMIT 200
+            """,
+            params=(selected_deliv_date, min_pct),
+        )
+        if not filtered_deliv_df.empty:
+            st.dataframe(filtered_deliv_df, use_container_width=True, hide_index=True)
