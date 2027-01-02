@@ -110,6 +110,10 @@ with DAG(
         arguments=["is-trading-day", "--date", RUN_DATE],
         skip_on_exit_code=99,
     )
+    ingest_delivery = pod_step(
+        "ingest_sec_bhavdata_full",
+        arguments=["ingest", "--dataset", "sec_bhavdata_full", "--date", RUN_DATE],
+    )
 
     # 2. Download (if needed), parse and load one trade date. Exit 99 = no file published -> skip the rest.
     ingest = pod_step(
@@ -147,5 +151,12 @@ with DAG(
         trigger_rule="none_failed",
     )
 
-check_trading_day >> ingest >> generate_trades >> dbt_build >> refresh_calendar
+(
+    check_trading_day
+    >> [ingest, ingest_delivery]
+    >> generate_trades
+    >> dbt_build
+    >> refresh_calendar
+)
+# check_trading_day >> ingest >> generate_trades >> dbt_build >> refresh_calendar
 # check_trading_day >> ingest >> dbt_build >> refresh_calendar
